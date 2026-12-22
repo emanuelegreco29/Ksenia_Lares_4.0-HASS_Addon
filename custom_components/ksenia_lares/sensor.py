@@ -20,6 +20,7 @@ from .const import (
     _ARM_STATE_MAP,
     BINARY_ZONE_CATS,
     DOMAIN,
+    EVENT_ARMING_FAILED,
     OPENING_ZONE_CATS,
     AlarmStatus,
     ConnectionStatus,
@@ -485,6 +486,8 @@ class KseniaPartitionArmingFailureSensor(KseniaEntity, SensorEntity):
         self._last_open_zones: list = []
         self._resolved = True
         self._last_seen_log_id = 0
+        # False until the first log batch: whatever it holds happened in the past
+        self._logs_primed = False
 
     async def async_added_to_hass(self):
         """Register realtime listeners for partition ARM transitions and log events."""
@@ -545,16 +548,39 @@ class KseniaPartitionArmingFailureSensor(KseniaEntity, SensorEntity):
             if prt is not None:
                 if not partition_in_mask(prt, self._id):
                     continue
-            elif self._id not in self.ws_manager.pending_arming_partition_ids():
-                continue
+            else:
+                pending = self.ws_manager.pending_arming_partition_ids()
+                if pending and self._id not in pending:
+                    continue
 
             open_zones = self.ws_manager.pop_pending_arming_snapshot(self._id)
             if open_zones is None:
-                continue
+                # Refused at once, without exit delay: look at the zones now
+                if not self._logs_primed:
+                    continue
+                open_zones = await self._snapshot_open_zones()
+                if prt is None and not open_zones:
+                    continue
             self._last_failure_dt = dt_util.utcnow()
             self._last_open_zones = open_zones
             self._resolved = False
             self.async_write_ha_state()
+            self._fire_failure_event(open_zones)
+        self._logs_primed = True
+
+    def _fire_failure_event(self, open_zones: list) -> None:
+        """Announce the failed attempt on the event bus, for automations."""
+        if self.hass is None:
+            return
+        self.hass.bus.async_fire(
+            EVENT_ARMING_FAILED,
+            {
+                "entity_id": self.entity_id,
+                "partition": self._id,
+                "partition_name": self._base_name,
+                "open_zones": open_zones,
+            },
+        )
 
     @property
     def unique_id(self) -> str:

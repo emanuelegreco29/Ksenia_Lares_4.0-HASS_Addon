@@ -13,6 +13,7 @@ from datetime import datetime
 
 import websockets
 
+from .const import LOGIN_PAYLOAD_TYPES, LoginType
 from .crc import addCRC
 
 # Protocol configuration
@@ -44,6 +45,10 @@ READ_TYPES = [
     "STATUS_TAMPERS",
 ]
 
+# Types not every panel/firmware answers to: read apart, failures are ignored
+OPTIONAL_READ_TYPES = ["STATUS_UPDATE", "BUS_UIS"]
+OPTIONAL_READ_TIMEOUT = 5
+
 REALTIME_TYPES = [
     "STATUS_OUTPUTS",
     "STATUS_BUS_HA_SENSORS",
@@ -61,6 +66,8 @@ REALTIME_TYPES = [
     # / system_tampering sensors stay stuck at "ok" forever.
     "STATUS_FAULTS",
     "STATUS_TAMPERS",
+    # Firmware update status
+    "STATUS_UPDATE",
 ]
 
 # Command ID counter (max 65535 to fit in 2 bytes)
@@ -172,13 +179,15 @@ def _build_message(cmd, payload_type, payload, msg_id=None):
     return addCRC(json.dumps(message, separators=(",", ":")))
 
 
-async def ws_login(websocket, pin, _LOGGER):
+async def ws_login(websocket, pin, _LOGGER, login_type: str = LoginType.USER):
     """Authenticate with Ksenia panel and retrieve login session ID.
 
     Args:
         websocket: WebSocket connection object
         pin: Authentication PIN code
         _LOGGER: Logger instance
+        login_type: "user" (default) or "supervisor" (IP device registered as
+            Supervisor on the panel, firmware 2.0.27+)
 
     Returns:
         Tuple of (login_id, result_detail) where:
@@ -186,7 +195,7 @@ async def ws_login(websocket, pin, _LOGGER):
         - result_detail: Error detail string (e.g., "LOGIN_KO") on failure, None on success
     """
     payload = {"PIN": str(pin)}
-    json_cmd = _build_message("LOGIN", "USER", payload)
+    json_cmd = _build_message("LOGIN", LOGIN_PAYLOAD_TYPES[LoginType(login_type)], payload)
 
     _LOGGER.debug(f"[{datetime.now()}] Sending LOGIN request")
     await websocket.send(json_cmd)
@@ -302,6 +311,37 @@ async def realtime(websocket, login_id, _LOGGER, ws_lock=None, pending_realtime=
         raise
 
 
+async def _read_types(websocket, login_id, _LOGGER, types, ws_lock, pending_reads, timeout):
+    """Send one READ MULTI_TYPES request and wait for the listener to resolve it."""
+    read_id = _get_next_cmd_id()
+    payload = {"ID_LOGIN": str(login_id), "ID_READ": read_id, "TYPES": types}
+    json_cmd = _build_message("READ", "MULTI_TYPES", payload, msg_id=read_id)
+
+    future = asyncio.get_running_loop().create_future()
+    pending_reads[read_id] = {
+        "future": future,
+        "message": {"CMD": "READ", "PAYLOAD_TYPE": "MULTI_TYPES"},
+        "created_at": time.monotonic(),
+    }
+
+    _LOGGER.debug(f"Sending message: {_sanitize_logmessage(json_cmd)}")
+    try:
+        if ws_lock:
+            async with ws_lock:
+                await websocket.send(json_cmd)
+        else:
+            await websocket.send(json_cmd)
+        response = await asyncio.wait_for(future, timeout=timeout)
+    except TimeoutError:
+        raise TimeoutError(
+            f"Read data timeout: no response from device within {timeout}s"
+        ) from None
+    finally:
+        # Never leave a stale entry behind: it would confuse the fallback matching
+        pending_reads.pop(read_id, None)
+    return response.get("PAYLOAD", {})
+
+
 async def readData(
     websocket,
     login_id,
@@ -309,82 +349,54 @@ async def readData(
     ws_lock=None,
     realtime_handler=None,
     pending_reads=None,
-    read_id=None,
 ):
-    """Retrieve static configuration data from panel.
+    """Retrieve static configuration and status data from panel.
 
-    Fetches all static configuration including outputs, scenarios,
-    zones, partitions, and system information.
+    Configuration and status types are requested separately (and one at a time)
+    because panels silently drop entries from long TYPES lists.
 
     Args:
         websocket: WebSocket connection object
         login_id: Authenticated session ID
         _LOGGER: Logger instance
         ws_lock: Optional asyncio.Lock for synchronizing send operations
-        realtime_handler: Optional callback for processing realtime updates
-        pending_reads: Optional dict to track pending READ operations (for listener routing)
-        read_id: Optional specific read ID to use (for tracking)
+        realtime_handler: Unused, kept for backward compatibility
+        pending_reads: Dict to track pending READ operations (required, for listener routing)
 
     Returns:
-        Configuration data payload dictionary
+        Merged data payload dictionary
     """
-    _LOGGER.debug(f"[{datetime.now()}] Fetching static configuration data")
+    _LOGGER.debug(f"[{datetime.now()}] Fetching panel data")
+    if pending_reads is None:
+        raise ValueError("readData() requires pending_reads dict for listener pattern")
 
-    # Generate unique message ID if not provided
-    if read_id is None:
-        read_id = _get_next_cmd_id()
-
-    payload = {
-        "ID_LOGIN": str(login_id),
-        "ID_READ": read_id,
-        "TYPES": READ_TYPES,
-    }
-    json_cmd = _build_message("READ", "MULTI_TYPES", payload, msg_id=read_id)
-
+    config_types = [t for t in READ_TYPES if not t.startswith("STATUS_")]
+    status_types = [t for t in READ_TYPES if t.startswith("STATUS_")]
+    merged: dict = {}
     try:
-        _LOGGER.debug(f"READ request: {json_cmd}")
-
-        # If we have pending_reads dict, use future-based pattern (listener will handle response)
-        if pending_reads is not None:
-            future = asyncio.Future()
-            pending_reads[read_id] = {
-                "future": future,
-                "message": {"CMD": "READ", "PAYLOAD_TYPE": "MULTI_TYPES"},
-                "created_at": time.monotonic(),
-            }
-
-            _LOGGER.debug(f"Sending message: {_sanitize_logmessage(json_cmd)}")
-            if ws_lock:
-                async with ws_lock:
-                    await websocket.send(json_cmd)
-                    _LOGGER.debug(f"[{datetime.now()}] READ {read_id} sent via listener pattern")
-            else:
-                await websocket.send(json_cmd)
-
-            # Wait for listener to resolve the future
-            _LOGGER.debug(f"[{datetime.now()}] Waiting for READ {read_id} response via listener")
-            try:
-                response = await asyncio.wait_for(future, timeout=30)
-                _LOGGER.debug(f"[{datetime.now()}] READ {read_id} response received via listener")
-                return response.get("PAYLOAD", {})
-            except TimeoutError:
-                # Clean up pending request to prevent "invalid state" if response arrives late
-                pending_reads.pop(read_id, None)
-                raise TimeoutError(
-                    "Read data timeout: no response from device within 30s"
-                ) from None
-
-        # Listener pattern is required - pending_reads must be provided
-        else:
-            raise ValueError(
-                "readData() requires pending_reads dict for listener pattern"
-            ) from None
-    except TimeoutError:
-        _LOGGER.error(f"[{datetime.now()}] Read data timeout: no response from device within 30s")
-        raise
+        for types in (config_types, status_types):
+            merged.update(
+                await _read_types(websocket, login_id, _LOGGER, types, ws_lock, pending_reads, 30)
+            )
     except Exception as e:
         _LOGGER.error(f"Read data failed: {e}")
         raise
+
+    try:
+        merged.update(
+            await _read_types(
+                websocket,
+                login_id,
+                _LOGGER,
+                OPTIONAL_READ_TYPES,
+                ws_lock,
+                pending_reads,
+                OPTIONAL_READ_TIMEOUT,
+            )
+        )
+    except TimeoutError:
+        _LOGGER.debug("Panel did not answer the optional types %s", OPTIONAL_READ_TYPES)
+    return merged
 
 
 async def _wait_for_read_response(

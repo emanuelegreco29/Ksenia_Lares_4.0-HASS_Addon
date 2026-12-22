@@ -243,16 +243,15 @@ async def test_readdata_resolves_and_returns_payload():
     ws = AsyncMock()
     pending: dict = {}
 
-    async def _resolve_soon():
-        await asyncio.sleep(0)
+    async def _answer(_message):
         msg_id = next(iter(pending))
         pending[msg_id]["future"].set_result({"PAYLOAD": {"ZONES": []}})
 
-    task = asyncio.create_task(_resolve_soon())
+    ws.send.side_effect = _answer
     result = await wscall.readData(ws, 1, MagicMock(), pending_reads=pending)
-    await task
 
     assert result == {"ZONES": []}
+    assert pending == {}
 
 
 # ============================================================================

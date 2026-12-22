@@ -50,12 +50,27 @@ When setting up the integration, you will be greeted with this setup page:
 When prompted, insert:
 - The local IP address of your Ksenia Control Panel
 - The user PIN to access the Ksenia Control Panel. I highly encourage you to use a user PIN, **without admin permissions** and (if you wish) without access to the home security system. Alternatively, you can create a **dedicated user** for HomeAssistant
+- Choose the login type: `user` (default) for a normal user PIN, or `supervisor` if your panel asks for the supervisor login
 - Tick the "SSL" box if you want HomeAssistant to communicate using a **secure connection**. In case of network error, and only in that case, un-check the box
 - Check all the devices that you want to add to HomeAssistant (by default, the integration will scan for all compatible devices)
 
 After the integration finds all the entities, you should be able to see it in your Integrations page:
 
 <img width="1032" height="331" alt="image" src="https://github.com/user-attachments/assets/3312aa50-440b-4f88-a6e2-83fca844b607" />
+
+## Features
+
+### Arming with open doors or windows
+Disabled by default. Enable **Allow arming with open zones bypassed** in the integration options to get the *custom bypass* arm mode: open and bypassable door/window zones are bypassed, the system is armed away, and only those zones are restored when you disarm.
+
+### Arming failures
+When the panel refuses to arm, the `arming failed` sensor of the partition records the open zones and the integration fires the `ksenia_lares_arming_failed` event, which you can use as an automation trigger.
+
+### Firmware updates
+If the panel reports it, a diagnostic update sensor tells you when a newer firmware is available for the panel or one of its BUS devices.
+
+### Flood and perimeter zones
+Zones of category `FLOOD` and `PER` are exposed as binary sensors (moisture and motion).
 
 ## Troubleshooting
 

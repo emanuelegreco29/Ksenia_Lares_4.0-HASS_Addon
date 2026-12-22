@@ -2,12 +2,14 @@
 
 import ipaddress
 import logging
+from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -18,10 +20,12 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ALLOW_BYPASS_ARMING,
     CONF_ARM_HOME_SCENARIO_ID,
     CONF_ARM_NIGHT_SCENARIO_ID,
     CONF_BRAND,
     CONF_HOST,
+    CONF_LOGIN_TYPE,
     CONF_PIN,
     CONF_PLATFORMS,
     CONF_PORT,
@@ -34,18 +38,39 @@ from .const import (
     DOMAIN,
     MIN_SCAN_INTERVAL,
     DeviceBrand,
+    LoginType,
 )
 from .websocketmanager import AuthenticationError, WebSocketManager
 
 _LOGGER = logging.getLogger(__name__)
 
 _BRAND_OPTIONS = [brand.value for brand in DeviceBrand]
+_LOGIN_TYPE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=[login_type.value for login_type in LoginType],
+        mode=SelectSelectorMode.DROPDOWN,
+        translation_key="login_type",
+    )
+)
+
+
+def _schema(fields: dict) -> Any:
+    """Build a form schema.
+
+    Recent Home Assistant releases annotate form schemas with ``probatio`` types
+    while older ones use ``voluptuous``, so the result is left untyped.
+    """
+    return vol.Schema(fields)
+
 
 # Validation schema
 _CONFIG_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
         vol.Required(CONF_PIN): str,
+        vol.Required(CONF_LOGIN_TYPE, default=LoginType.USER.value): vol.In(
+            [login_type.value for login_type in LoginType]
+        ),
         vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
         vol.Required(CONF_SSL, default=DEFAULT_SSL): bool,
         vol.Required(CONF_BRAND, default=DEFAULT_BRAND): vol.In(_BRAND_OPTIONS),
@@ -74,6 +99,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER,
                 max_retries=1,
                 brand=user_input.get(CONF_BRAND, DEFAULT_BRAND),
+                login_type=user_input.get(CONF_LOGIN_TYPE, LoginType.USER),
             )
             if user_input.get(CONF_SSL, DEFAULT_SSL):
                 await ws_manager.connectSecure()
@@ -113,6 +139,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_PIN,
                 default=user_input.get(CONF_PIN) if user_input else "",
             ): str,
+            vol.Required(
+                CONF_LOGIN_TYPE,
+                default=user_input.get(CONF_LOGIN_TYPE) if user_input else LoginType.USER.value,
+            ): _LOGIN_TYPE_SELECTOR,
             vol.Optional(
                 CONF_PORT,
                 default=user_input.get(CONF_PORT) if user_input else DEFAULT_PORT,
@@ -146,7 +176,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(schema_data),
+            data_schema=_schema(schema_data),
             errors=errors,
             last_step=False,
         )
@@ -176,6 +206,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(
                 CONF_PIN, default=config_entry.data.get(CONF_PIN) or config_entry.data.get("Pin")
             ): str,
+            vol.Required(
+                CONF_LOGIN_TYPE,
+                default=config_entry.data.get(CONF_LOGIN_TYPE, LoginType.USER.value),
+            ): _LOGIN_TYPE_SELECTOR,
             vol.Optional(
                 CONF_PORT,
                 default=config_entry.data.get(CONF_PORT)
@@ -215,7 +249,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(schema_data),
+            data_schema=_schema(schema_data),
             errors=errors,
         )
 
@@ -253,7 +287,8 @@ class KseniaOptionsFlowHandler(config_entries.OptionsFlow):
             else:
                 return self.async_create_entry(title="", data=user_input)
 
-        ws_manager = self.hass.data.get(DOMAIN, {}).get("ws_manager")
+        entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
+        ws_manager = entry_data.get("ws_manager")
         if ws_manager is None:
             return self.async_abort(reason="not_connected")
 
@@ -274,7 +309,7 @@ class KseniaOptionsFlowHandler(config_entries.OptionsFlow):
             for scenario in partial_scenarios
         ]
 
-        schema = vol.Schema(
+        schema: Any = vol.Schema(
             {
                 vol.Optional(CONF_ARM_HOME_SCENARIO_ID): SelectSelector(
                     SelectSelectorConfig(
@@ -299,6 +334,7 @@ class KseniaOptionsFlowHandler(config_entries.OptionsFlow):
                         unit_of_measurement="s",
                     )
                 ),
+                vol.Optional(CONF_ALLOW_BYPASS_ARMING): BooleanSelector(),
             }
         )
 
@@ -310,6 +346,9 @@ class KseniaOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
             ),
         }
+        suggested_values[CONF_ALLOW_BYPASS_ARMING] = self.config_entry.options.get(
+            CONF_ALLOW_BYPASS_ARMING, False
+        )
         if CONF_ARM_NIGHT_SCENARIO_ID in self.config_entry.options:
             suggested_values[CONF_ARM_NIGHT_SCENARIO_ID] = self.config_entry.options[
                 CONF_ARM_NIGHT_SCENARIO_ID

@@ -10,7 +10,8 @@
           "port": "Port",
           "ssl": "SSL",
           "brand": "Enhetsmärke",
-          "platforms": "Plattformar att inkludera"
+          "platforms": "Plattformar att inkludera",
+          "login_type": "Inloggningstyp"
         }
       },
       "reconfigure": {
@@ -22,7 +23,8 @@
           "port": "Port",
           "ssl": "SSL",
           "brand": "Enhetsmärke",
-          "platforms": "Plattformar att inkludera"
+          "platforms": "Plattformar att inkludera",
+          "login_type": "Inloggningstyp"
         }
       }
     },
@@ -44,7 +46,8 @@
         "data": {
           "arm_home_scenario_id": "Scenario för Aktivera Hemma",
           "arm_night_scenario_id": "Scenario för Aktivera Natt (valfritt)",
-          "scan_interval": "Avfrågningsintervall (sekunder, 0 = inaktiverat)"
+          "scan_interval": "Avfrågningsintervall (sekunder, 0 = inaktiverat)",
+          "allow_bypass_arming": "Erbjud \"Larma med förbikoppling\": förbikopplar öppna dörrar/fönster och larmar"
         }
       }
     },
@@ -214,6 +217,11 @@
       "zone_bypass": {
         "name": "Förbikoppling {zone_name}"
       }
+    },
+    "binary_sensor": {
+      "firmware_update": {
+        "name": "Uppdatering av fast programvara"
+      }
     }
   },
   "exceptions": {
@@ -246,6 +254,12 @@
     },
     "arm_night_failed": {
       "message": "Aktiveringskommandot (natt) misslyckades"
+    },
+    "bypass_arming_disabled": {
+      "message": "Larmning med förbikoppling är inte aktiverad i integrationens alternativ"
+    },
+    "arm_bypass_failed": {
+      "message": "Larmning med förbikoppling misslyckades"
     }
   },
   "selector": {
@@ -265,6 +279,12 @@
       "options": {
         "ksenia": "Ksenia",
         "bticino": "BTicino"
+      }
+    },
+    "login_type": {
+      "options": {
+        "user": "Användare",
+        "supervisor": "Supervisor"
       }
     }
   }

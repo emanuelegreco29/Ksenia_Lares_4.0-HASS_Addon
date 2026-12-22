@@ -155,7 +155,7 @@ class KseniaClimateEntity(KseniaEntity, ClimateEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "thermostat"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = _SUPPORTED_HVAC_MODES
     _attr_min_temp = MIN_TEMP
     _attr_max_temp = MAX_TEMP
@@ -216,7 +216,7 @@ class KseniaClimateEntity(KseniaEntity, ClimateEntity):
             break
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         raw = self._status_data.get("TEMP")
         if raw is None or raw == "NA":
             return None
@@ -226,7 +226,7 @@ class KseniaClimateEntity(KseniaEntity, ClimateEntity):
             return None
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         therm = self._status_data.get("THERM", {})
         thr = therm.get("TEMP_THR", {})
         val = thr.get("VAL")
@@ -405,3 +405,23 @@ class KseniaClimateEntity(KseniaEntity, ClimateEntity):
             updated_season_cfg["TM"] = str(setpoint_val)
             self._cfg_data[season] = updated_season_cfg
             self.async_write_ha_state()
+
+
+def _add_legacy_temperature_names(cls: type) -> None:
+    """Expose the temperature members under the names used before the native_ ones.
+
+    Home Assistant releases without ``native_current_temperature`` only read
+    ``temperature_unit``, ``current_temperature`` and ``target_temperature``.
+    Newer releases deprecate overriding those, so they are added only when needed.
+    """
+    legacy = {
+        "temperature_unit": property(lambda _: UnitOfTemperature.CELSIUS),
+        "current_temperature": vars(cls)["native_current_temperature"],
+        "target_temperature": vars(cls)["native_target_temperature"],
+    }
+    for name, member in legacy.items():
+        setattr(cls, name, member)
+
+
+if not hasattr(ClimateEntity, "native_current_temperature"):
+    _add_legacy_temperature_names(KseniaClimateEntity)

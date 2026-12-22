@@ -10,7 +10,8 @@
           "port": "Port",
           "ssl": "SSL",
           "brand": "Device brand",
-          "platforms": "Platforms to include"
+          "platforms": "Platforms to include",
+          "login_type": "Login type"
         }
       },
       "reconfigure": {
@@ -22,7 +23,8 @@
           "port": "Port",
           "ssl": "SSL",
           "brand": "Device brand",
-          "platforms": "Platforms to include"
+          "platforms": "Platforms to include",
+          "login_type": "Login type"
         }
       }
     },
@@ -44,7 +46,8 @@
         "data": {
           "arm_home_scenario_id": "Arm Home scenario",
           "arm_night_scenario_id": "Arm Night scenario (optional)",
-          "scan_interval": "Polling interval (seconds, 0 = disabled)"
+          "scan_interval": "Polling interval (seconds, 0 = disabled)",
+          "allow_bypass_arming": "Offer \"Arm custom bypass\": excludes open doors/windows, then arms"
         }
       }
     },
@@ -214,6 +217,11 @@
       "zone_bypass": {
         "name": "Bypass {zone_name}"
       }
+    },
+    "binary_sensor": {
+      "firmware_update": {
+        "name": "Firmware update"
+      }
     }
   },
   "exceptions": {
@@ -246,6 +254,12 @@
     },
     "arm_night_failed": {
       "message": "Arm night command failed"
+    },
+    "bypass_arming_disabled": {
+      "message": "Arm with bypass is not enabled in the integration options"
+    },
+    "arm_bypass_failed": {
+      "message": "Arm with bypass failed"
     }
   },
   "selector": {
@@ -265,6 +279,12 @@
       "options": {
         "ksenia": "Ksenia",
         "bticino": "BTicino"
+      }
+    },
+    "login_type": {
+      "options": {
+        "user": "User",
+        "supervisor": "Supervisor"
       }
     }
   }

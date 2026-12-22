@@ -14,6 +14,7 @@ from .const import (
     BINARY_ZONE_CATS,
     CONF_BRAND,
     CONF_HOST,
+    CONF_LOGIN_TYPE,
     CONF_PIN,
     CONF_PLATFORMS,
     CONF_PORT,
@@ -23,6 +24,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     SETUP_TIMEOUT,
+    LoginType,
 )
 from .helpers import build_device_info, build_unique_id, get_entity_name, is_hidden_or_siren
 from .websocketmanager import WebSocketManager
@@ -291,6 +293,7 @@ async def _setup_connection(hass, entry, ip, port, pin, use_ssl, brand) -> WebSo
         max_retries=3,
         on_prolonged_connection_loss=_on_prolonged_connection_loss,
         brand=brand,
+        login_type=entry.data.get(CONF_LOGIN_TYPE, LoginType.USER),
         periodic_read_interval=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
     )
     hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})["ws_manager"] = ws_manager

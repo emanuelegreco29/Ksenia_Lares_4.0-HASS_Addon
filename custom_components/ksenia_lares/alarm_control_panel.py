@@ -4,6 +4,7 @@ Single device-level alarm entity managing all partitions via scenarios.
 Scenarios are discovered from SCENARIOS configuration using CAT (category) field.
 """
 
+import asyncio
 import logging
 
 from homeassistant.components.alarm_control_panel import (
@@ -15,14 +16,17 @@ from homeassistant.components.alarm_control_panel.const import (
     CodeFormat,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
+    CONF_ALLOW_BYPASS_ARMING,
     CONF_ARM_HOME_SCENARIO_ID,
     CONF_ARM_NIGHT_SCENARIO_ID,
     DOMAIN,
+    OPENING_ZONE_CATS,
     PartitionArmStatus,
 )
-from .helpers import KseniaEntity, build_unique_id
+from .helpers import KseniaEntity, build_unique_id, get_entity_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,13 +128,19 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             return
 
         # Create single alarm panel entity for entire device
-        entity = KseniaAlarmControlPanel(ws_manager, scenario_map, device_info, base_id)
+        entity = KseniaAlarmControlPanel(
+            ws_manager,
+            scenario_map,
+            device_info,
+            base_id,
+            allow_bypass_arming=config_entry.options.get(CONF_ALLOW_BYPASS_ARMING, False),
+        )
         async_add_entities([entity])
     except Exception as e:
         _LOGGER.error("Error setting up alarm control panel: %s", e, exc_info=True)
 
 
-class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
+class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEntity):
     """Alarm control panel entity for Ksenia Lares device.
 
     Manages all partitions as a single device entity using scenarios.
@@ -140,7 +150,9 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "alarm_control_panel"
 
-    def __init__(self, ws_manager, scenario_map, device_info=None, base_id=None):
+    def __init__(
+        self, ws_manager, scenario_map, device_info=None, base_id=None, allow_bypass_arming=False
+    ):
         """Initialize the alarm control panel.
 
         Args:
@@ -149,7 +161,12 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
                 Example: {"DISARM": "1", "ARM": "2", "PARTIAL": "3"}
             device_info: Device information for grouping entities
             base_id: MAC address or IP for unique_id generation
+            allow_bypass_arming: Offer "Arm custom bypass" (excludes open zones)
         """
+        self._allow_bypass_arming = allow_bypass_arming
+        # Zones this entity bypassed itself: only these are restored on disarm
+        self._bypassed_by_us: list[str] = []
+        self._restore_task = None
         self.ws_manager = ws_manager
         self._scenarios = scenario_map
         self._device_info = device_info
@@ -167,7 +184,13 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
         self.ws_manager.register_listener("systems", self._handle_system_status_update)
         _LOGGER.debug("[KseniaACP] Registering listener for 'partitions' realtime updates")
         self.ws_manager.register_listener("partitions", self._handle_partition_status_update)
+        self.ws_manager.register_listener("zones", self._handle_zone_status_update)
         _LOGGER.debug("[KseniaACP] Listeners registered successfully")
+
+        if self._allow_bypass_arming:
+            last_state = await self.async_get_last_state()
+            if last_state is not None:
+                self._bypassed_by_us = list(last_state.attributes.get("auto_bypassed_zones", []))
 
         # Load initial data from cache if available
         try:
@@ -209,6 +232,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
             old_state = self._state
             self._system_status.update(system_list[0])
             self._compute_state_from_system()
+            self._restore_zones_on_disarm(old_state)
             if self._state != old_state and not self._ha_action_pending:
                 self._attr_changed_by = "External"
             self._ha_action_pending = False
@@ -237,7 +261,9 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
             _LOGGER.debug(f"[KseniaACP] Partition data: {partitions_list}")
             # CRITICAL: Compute state to detect partition alarms (AST field)
             # This must happen immediately when partition updates arrive, not deferred
+            old_state = self._state
             self._compute_state_from_system()
+            self._restore_zones_on_disarm(old_state)
             _LOGGER.debug(f"[KseniaACP] Computed state after partition update: {self._state}")
             self.async_write_ha_state()
         else:
@@ -428,6 +454,9 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
 
         if self._scenarios.get("NIGHT"):
             features |= AlarmControlPanelEntityFeature.ARM_NIGHT
+
+        if self._allow_bypass_arming and self._scenarios.get("ARM"):
+            features |= AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
 
         return features
 
@@ -658,6 +687,82 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
                 translation_key="arm_night_failed",
             ) from e
 
+    async def async_alarm_arm_custom_bypass(self, code: str | None = None) -> None:
+        """Exclude the currently open doors and windows, then arm away.
+
+        Only available when enabled in the integration options. The excluded
+        zones are restored automatically once the system is disarmed.
+
+        Args:
+            code: PIN code required to bypass and arm (user-entered, dynamic)
+        """
+        if code is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pin_required_arm",
+            )
+        scenario_id = self._scenarios.get("ARM")
+        if not self._allow_bypass_arming or not scenario_id:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="bypass_arming_disabled",
+            )
+
+        zone_ids = [str(zone.get("ID")) for zone in self._open_zones()]
+        if not await self.ws_manager.arm_with_bypass(scenario_id, code, zone_ids):
+            detail = self.ws_manager.get_last_command_error_detail()
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=(
+                    "wrong_pin_check"
+                    if detail in ("LOGIN_KO", "WRONG_PIN")
+                    else "arm_bypass_failed"
+                ),
+            )
+        self._bypassed_by_us = sorted(set(self._bypassed_by_us) | set(zone_ids))
+        self._attr_changed_by = "HA Alarm control panel"
+        self._ha_action_pending = True
+        self.async_write_ha_state()
+
+    async def _handle_zone_status_update(self, _zones_list) -> None:
+        """Keep the open_zones attribute current when a zone changes."""
+        self.async_write_ha_state()
+
+    def _open_zones(self) -> list:
+        """Return open, bypassable and not yet bypassed door/window zones."""
+        status = {str(z.get("ID")): z for z in self.ws_manager.get_cached_data("STATUS_ZONES")}
+        zones = [
+            {**zone, **status.get(str(zone.get("ID")), {})}
+            for zone in self.ws_manager.get_cached_data("ZONES")
+        ]
+        return [
+            zone
+            for zone in zones
+            if (zone.get("CAT") or "").upper() in OPENING_ZONE_CATS
+            and zone.get("STA") == "A"
+            and zone.get("BYP", "NO") == "NO"
+            and zone.get("BYP_EN") != "F"
+        ]
+
+    def _restore_zones_on_disarm(self, old_state) -> None:
+        """Re-include the zones we bypassed, once an armed system gets disarmed."""
+        if (
+            not self._bypassed_by_us
+            or old_state in (None, AlarmControlPanelState.DISARMED)
+            or self._state != AlarmControlPanelState.DISARMED
+        ):
+            return
+        # Run apart: the reply is delivered by the listener that is calling us
+        self._restore_task = asyncio.create_task(self._restore_zones())
+
+    async def _restore_zones(self) -> None:
+        for zone_id in list(self._bypassed_by_us):
+            if await self.ws_manager.bypass_zone(zone_id, "NO"):
+                self._bypassed_by_us.remove(zone_id)
+            else:
+                _LOGGER.error("Could not restore bypassed zone %s", zone_id)
+        self.async_write_ha_state()
+
     @property
     def icon(self):
         """Return icon based on alarm state."""
@@ -717,6 +822,8 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity):
         )
         bypassed_zones = self._get_bypassed_zones()
         return {
+            "open_zones": [get_entity_name(z, z.get("ID")) for z in self._open_zones()],
+            "auto_bypassed_zones": list(self._bypassed_by_us),
             "device_status": device_description,
             "alarm_condition": ("Ongoing Alarm" if self._has_partition_alarm() else "No Alarm"),
             "alarm_memory": self._has_partition_alarm_memory(),

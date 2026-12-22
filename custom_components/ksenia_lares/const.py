@@ -14,6 +14,8 @@ CONF_PLATFORMS = "platforms"
 CONF_BRAND = "brand"
 CONF_ARM_HOME_SCENARIO_ID = "arm_home_scenario_id"
 CONF_ARM_NIGHT_SCENARIO_ID = "arm_night_scenario_id"
+CONF_LOGIN_TYPE = "login_type"
+CONF_ALLOW_BYPASS_ARMING = "allow_bypass_arming"
 
 # Defaults
 DEFAULT_PORT = 443
@@ -33,7 +35,22 @@ DEFAULT_PLATFORMS = [
 ]
 
 # Categories of zones that should be treated as binary sensors (shared by sensor.py and binary_sensor.py)
-BINARY_ZONE_CATS = {"DOOR", "WINDOW", "IMOV", "EMOV", "PMC", "SMOKE", "SEISM", "CMD", "GEN"}
+BINARY_ZONE_CATS = {
+    "DOOR",
+    "WINDOW",
+    "IMOV",
+    "EMOV",
+    "PMC",
+    "SMOKE",
+    "SEISM",
+    "CMD",
+    "GEN",
+    "FLOOD",
+    "PER",  # roller shutter pull-cord contact
+}
+
+# Event fired on the HA bus when an arming attempt fails
+EVENT_ARMING_FAILED = f"{DOMAIN}_arming_failed"
 
 # Zone categories treated as physical openings for arming-failure detection
 # (subset of BINARY_ZONE_CATS — excludes motion/smoke/command/generic zones)
@@ -204,3 +221,13 @@ class DeviceBrand(StrEnum):
 
 
 DEFAULT_BRAND = DeviceBrand.KSENIA
+
+
+class LoginType(StrEnum):
+    """How the integration authenticates against the panel."""
+
+    USER = "user"
+    SUPERVISOR = "supervisor"
+
+
+LOGIN_PAYLOAD_TYPES = {LoginType.USER: "USER", LoginType.SUPERVISOR: "IP_SUPERV"}

@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import EntityCategory
 
 from .const import BINARY_ZONE_CATS, DOMAIN
 from .helpers import KseniaEntity, build_unique_id, get_entity_name, is_hidden_or_siren
@@ -28,6 +29,8 @@ _DEVICE_CLASS_MAP = {
     "seism": BinarySensorDeviceClass.VIBRATION,
     "siren": BinarySensorDeviceClass.SOUND,
     "thermo_output": BinarySensorDeviceClass.HEAT,
+    "flood": BinarySensorDeviceClass.MOISTURE,
+    "per": BinarySensorDeviceClass.MOVING,
 }
 
 
@@ -118,6 +121,15 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
         ws_manager.register_listener("switches", _on_switches_update)
 
+        updates = ws_manager.get_cached_data("STATUS_UPDATE")
+        if (isinstance(updates, list) and updates) or any(
+            "UA" in device for device in _peripherals(ws_manager)
+        ):
+            firmware = (device_info or {}).get("sw_version")
+            async_add_entities(
+                [KseniaFirmwareUpdateBinarySensor(ws_manager, firmware, device_info, base_id)]
+            )
+
         total = len(entities) + len(discovered_ids)
         _LOGGER.info(
             "Binary sensor setup complete: %d zone + %d siren = %d total",
@@ -128,6 +140,22 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
     except Exception as e:
         _LOGGER.error("Error setting up binary sensors: %s", e, exc_info=True)
+
+
+def _peripherals(ws_manager) -> list:
+    """Bus devices (keypads, readers, sensors) that can report a firmware update."""
+    return [
+        device
+        for key in ("BUS_UIS", "BUS_HAS")
+        for device in list(ws_manager.get_cached_data(key) or [])
+    ]
+
+
+def _version_tuple(version) -> tuple | None:
+    try:
+        return tuple(int(part) for part in str(version).split("."))
+    except ValueError:
+        return None
 
 
 def _apply_zone_header_flags(data: dict, attributes: dict) -> None:
@@ -305,3 +333,63 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
             self._raw_data.update(data)
             self.async_write_ha_state()
             break
+
+
+# --- Firmware updates ---
+class KseniaFirmwareUpdateBinarySensor(KseniaEntity, BinarySensorEntity):
+    """On when the panel or one of its bus devices has a firmware update."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "firmware_update"
+    _attr_device_class = BinarySensorDeviceClass.UPDATE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, ws_manager, installed_version, device_info=None, base_id=None):
+        self.ws_manager = ws_manager
+        self._installed = installed_version
+        self._available_version = None
+        self._devices: list = []
+        self._base_id = base_id or ws_manager.ip
+        self._device_info = device_info
+
+    @property
+    def unique_id(self):
+        return build_unique_id(self._base_id, "firmware_update")
+
+    @property
+    def is_on(self) -> bool | None:
+        installed = _version_tuple(self._installed)
+        available = _version_tuple(self._available_version)
+        newer = None if installed is None or available is None else available > installed
+        if self._devices:
+            return True
+        return newer
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "installed_version": self._installed,
+            "available_version": self._available_version,
+            "devices_with_update": self._devices,
+        }
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.ws_manager.register_listener("updates", self._handle_update)
+        self._check_peripherals()
+        await self._handle_update(self.ws_manager.get_cached_data("STATUS_UPDATE"))
+
+    def _check_peripherals(self) -> None:
+        self._devices = [
+            get_entity_name(device, device.get("ID"))
+            for device in _peripherals(self.ws_manager)
+            if device.get("UA") == "T"
+        ]
+
+    async def _handle_update(self, data_list):
+        for data in data_list or []:
+            versions = data.get("AVAILABLE_VERS") or {}
+            if "PANEL" in versions:
+                self._available_version = versions["PANEL"]
+        self._check_peripherals()
+        self.async_write_ha_state()

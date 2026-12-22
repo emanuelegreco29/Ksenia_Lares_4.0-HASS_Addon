@@ -208,9 +208,10 @@ async def test_full_diagnostics_happy_path():
     ws_manager._realtime_registered = True
     ws_manager.listeners = {}
     ws_manager._pending_commands = {}
+    ws_manager._readData = None
 
     hass = MagicMock()
-    hass.data = {DOMAIN: {"ws_manager": ws_manager}}
+    hass.data = {DOMAIN: {"entry1": {"ws_manager": ws_manager}}}
     hass.states.get = MagicMock(return_value=None)
     entry = _entry()
 

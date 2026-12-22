@@ -1980,11 +1980,11 @@ async def test_options_flow_lists_only_partial_scenarios_defaulting_to_last():
     ws_manager = MagicMock()
     ws_manager.getScenarios = AsyncMock(return_value=scenarios)
 
-    config_entry = MagicMock()
+    config_entry = MagicMock(entry_id="test_entry_id")
     config_entry.options = {}
 
     hass = MagicMock()
-    hass.data = {DOMAIN: {"ws_manager": ws_manager}}
+    hass.data = {DOMAIN: {"test_entry_id": {"ws_manager": ws_manager}}}
     hass.config_entries.async_get_known_entry = MagicMock(return_value=config_entry)
 
     flow = KseniaOptionsFlowHandler()
@@ -2023,11 +2023,11 @@ async def test_options_flow_shows_previously_configured_arm_night_selection():
     ws_manager = MagicMock()
     ws_manager.getScenarios = AsyncMock(return_value=scenarios)
 
-    config_entry = MagicMock()
+    config_entry = MagicMock(entry_id="test_entry_id")
     config_entry.options = {CONF_ARM_NIGHT_SCENARIO_ID: "3"}
 
     hass = MagicMock()
-    hass.data = {DOMAIN: {"ws_manager": ws_manager}}
+    hass.data = {DOMAIN: {"test_entry_id": {"ws_manager": ws_manager}}}
     hass.config_entries.async_get_known_entry = MagicMock(return_value=config_entry)
 
     flow = KseniaOptionsFlowHandler()
@@ -2099,10 +2099,10 @@ async def test_options_flow_rejects_scan_interval_below_floor():
     ws_manager = MagicMock()
     ws_manager.getScenarios = AsyncMock(return_value=scenarios)
 
-    config_entry = MagicMock()
+    config_entry = MagicMock(entry_id="test_entry_id")
     config_entry.options = {}
     hass = MagicMock()
-    hass.data = {DOMAIN: {"ws_manager": ws_manager}}
+    hass.data = {DOMAIN: {"test_entry_id": {"ws_manager": ws_manager}}}
     hass.config_entries.async_get_known_entry = MagicMock(return_value=config_entry)
 
     flow = KseniaOptionsFlowHandler()
@@ -2128,10 +2128,10 @@ async def test_options_flow_scan_interval_defaults_to_default_scan_interval():
     ws_manager = MagicMock()
     ws_manager.getScenarios = AsyncMock(return_value=scenarios)
 
-    config_entry = MagicMock()
+    config_entry = MagicMock(entry_id="test_entry_id")
     config_entry.options = {}
     hass = MagicMock()
-    hass.data = {DOMAIN: {"ws_manager": ws_manager}}
+    hass.data = {DOMAIN: {"test_entry_id": {"ws_manager": ws_manager}}}
     hass.config_entries.async_get_known_entry = MagicMock(return_value=config_entry)
 
     flow = KseniaOptionsFlowHandler()
@@ -2155,7 +2155,11 @@ async def test_options_flow_aborts_when_not_connected():
     hass.data = {DOMAIN: {}}
 
     flow = KseniaOptionsFlowHandler()
+    hass.config_entries.async_get_known_entry = MagicMock(
+        return_value=MagicMock(entry_id="test_entry_id", options={})
+    )
     flow.hass = hass
+    flow.handler = "test_entry_id"
 
     result = await flow.async_step_init(user_input=None)
 
@@ -2177,10 +2181,14 @@ async def test_options_flow_aborts_when_no_partial_scenarios():
         ]
     )
     hass = MagicMock()
-    hass.data = {DOMAIN: {"ws_manager": ws_manager}}
+    hass.data = {DOMAIN: {"test_entry_id": {"ws_manager": ws_manager}}}
 
     flow = KseniaOptionsFlowHandler()
+    hass.config_entries.async_get_known_entry = MagicMock(
+        return_value=MagicMock(entry_id="test_entry_id", options={})
+    )
     flow.hass = hass
+    flow.handler = "test_entry_id"
 
     result = await flow.async_step_init(user_input=None)
 

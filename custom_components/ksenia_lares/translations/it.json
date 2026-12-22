@@ -10,7 +10,8 @@
           "port": "Porta",
           "ssl": "SSL",
           "brand": "Marca del dispositivo",
-          "platforms": "Piattaforme da includere"
+          "platforms": "Piattaforme da includere",
+          "login_type": "Tipo di accesso"
         }
       },
       "reconfigure": {
@@ -22,7 +23,8 @@
           "port": "Porta",
           "ssl": "SSL",
           "brand": "Marca del dispositivo",
-          "platforms": "Piattaforme da includere"
+          "platforms": "Piattaforme da includere",
+          "login_type": "Tipo di accesso"
         }
       }
     },
@@ -44,7 +46,8 @@
         "data": {
           "arm_home_scenario_id": "Scenario per Inserito Parziale",
           "arm_night_scenario_id": "Scenario per Notturno (opzionale)",
-          "scan_interval": "Intervallo di polling (secondi, 0 = disabilitato)"
+          "scan_interval": "Intervallo di polling (secondi, 0 = disabilitato)",
+          "allow_bypass_arming": "Abilita \"Inserimento con esclusione\": esclude porte/finestre aperte e inserisce"
         }
       }
     },
@@ -214,6 +217,11 @@
       "zone_bypass": {
         "name": "Esclusione {zone_name}"
       }
+    },
+    "binary_sensor": {
+      "firmware_update": {
+        "name": "Aggiornamento firmware"
+      }
     }
   },
   "exceptions": {
@@ -246,6 +254,12 @@
     },
     "arm_night_failed": {
       "message": "Comando di inserimento notturno fallito"
+    },
+    "bypass_arming_disabled": {
+      "message": "L'inserimento con esclusione non è abilitato nelle opzioni dell'integrazione"
+    },
+    "arm_bypass_failed": {
+      "message": "Inserimento con esclusione fallito"
     }
   },
   "selector": {
@@ -265,6 +279,12 @@
       "options": {
         "ksenia": "Ksenia",
         "bticino": "BTicino"
+      }
+    },
+    "login_type": {
+      "options": {
+        "user": "Utente",
+        "supervisor": "Supervisore"
       }
     }
   }

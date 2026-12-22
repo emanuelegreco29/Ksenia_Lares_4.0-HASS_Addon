@@ -21,8 +21,9 @@ import websockets
 from websockets.asyncio.client import connect as ws_connect
 from websockets.typing import Subprotocol
 
-from .const import DEFAULT_BRAND, DEFAULT_SCAN_INTERVAL, DeviceBrand
+from .const import DEFAULT_BRAND, DEFAULT_SCAN_INTERVAL, DeviceBrand, LoginType
 from .wscall import (
+    _build_message,
     bypassZone,
     clearCommunications,
     clearCyclesOrMemories,
@@ -57,6 +58,17 @@ CONNECTION_HEALTH_CHECK = 120  # 2 minutes; floor for the dynamic health-check t
 # Status payload types whose single entry is an aggregate object (category name
 # -> array of detail objects) with no "ID" field, unlike STATUS_PANEL/STATUS_SYSTEM.
 _IDLESS_SINGLETON_STATUS_TYPES = frozenset({"STATUS_TAMPERS", "STATUS_FAULTS"})
+
+
+def _deep_merge(existing: dict, update: dict) -> dict:
+    """Merge a partial status entity, keeping nested fields missing from the update."""
+    merged = dict(existing)
+    for key, value in update.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
 
 
 class ConnectionState(Enum):
@@ -166,24 +178,8 @@ class WebSocketManager:
         user_login_id = None
 
         try:
-            # Build WebSocket URI matching main connection's security setting
-            # Use wss:// for secure connections, ws:// for unencrypted
-            uri = (
-                f"wss://{self._ip}:{self._port}/KseniaWsock"
-                if self._connSecure
-                else f"ws://{self._ip}:{self._port}/KseniaWsock"
-            )
-            # Create fresh SSL context if secure connection is used
-            ssl_ctx = self._build_ssl_context() if self._connSecure else None
-
             self._logger.debug(f"Opening temporary connection for scenario {scenario_id} execution")
-
-            # Open temporary WebSocket connection with 5-second timeout
-            # This connection is only for this specific scenario execution
-            temp_ws = await asyncio.wait_for(
-                ws_connect(uri, ssl=ssl_ctx, subprotocols=[Subprotocol("KS_WSOCK")]),
-                timeout=5,
-            )
+            temp_ws = await self._open_temp_connection()
 
             self._logger.debug("Temporary connection established, logging in with user PIN")
 
@@ -200,36 +196,7 @@ class WebSocketManager:
                 return False
 
             self._logger.debug(f"User login successful with session ID: {user_login_id}")
-
-            # Execute scenario directly on the temporary connection (blocking pattern)
-            # We use blocking recv() here because this connection is temporary
-            # and dedicated only to this scenario execution
-            payload = {
-                "ID_LOGIN": str(user_login_id),  # Use temporary user session, not main session
-                "PIN": str(pin),
-                "SCENARIO": {"ID": str(scenario_id)},
-            }
-
-            from .crc import addCRC
-
-            message = {
-                "SENDER": "HomeAssistant",
-                "RECEIVER": "",
-                "CMD": "CMD_USR",
-                "ID": str(int(time.time() * 1000) % 100000),
-                "PAYLOAD_TYPE": "CMD_EXE_SCENARIO",
-                "PAYLOAD": payload,
-                "TIMESTAMP": str(int(time.time())),
-                "CRC_16": "0x0000",
-            }
-            json_cmd = addCRC(json.dumps(message, separators=(",", ":")))
-
-            self._logger.debug(f"Sending scenario {scenario_id} command on temporary connection")
-            await temp_ws.send(json_cmd)
-
-            # Wait for response on temporary connection (5-second timeout)
-            self._logger.debug(f"Waiting for scenario {scenario_id} response (5s timeout)")
-            return await self._await_scenario_response(temp_ws, scenario_id)
+            return await self._run_scenario_on(temp_ws, user_login_id, pin, scenario_id)
 
         except TimeoutError:
             self._logger.error(f"Timeout executing scenario {scenario_id}")
@@ -239,6 +206,80 @@ class WebSocketManager:
             return False
         finally:
             await self._cleanup_temp_connection(temp_ws, user_login_id)
+
+    async def _open_temp_connection(self):
+        """Open a short lived connection, leaving the main session untouched."""
+        scheme = "wss" if self._connSecure else "ws"
+        return await asyncio.wait_for(
+            ws_connect(
+                f"{scheme}://{self._ip}:{self._port}/KseniaWsock",
+                ssl=self._build_ssl_context() if self._connSecure else None,
+                subprotocols=[Subprotocol("KS_WSOCK")],
+            ),
+            timeout=5,
+        )
+
+    async def _run_scenario_on(self, temp_ws, login_id, pin, scenario_id) -> bool:
+        """Execute a scenario on a temporary connection."""
+        payload = {
+            "ID_LOGIN": str(login_id),
+            "PIN": str(pin),
+            "SCENARIO": {"ID": str(scenario_id)},
+        }
+        await temp_ws.send(_build_message("CMD_USR", "CMD_EXE_SCENARIO", payload))
+        return await self._await_scenario_response(temp_ws, scenario_id)
+
+    async def _bypass_zone_on(self, temp_ws, login_id, pin, zone_id, mode) -> bool:
+        """Bypass or restore a zone on a temporary connection."""
+        payload = {
+            "ID_LOGIN": str(login_id),
+            "PIN": str(pin),
+            "ZONE": {"ID": str(zone_id), "BYP": mode},
+        }
+        await temp_ws.send(_build_message("CMD_USR", "CMD_BYP_ZONE", payload))
+        return await self._await_scenario_response(temp_ws, f"bypass of zone {zone_id}")
+
+    async def arm_with_bypass(self, scenario_id, pin, zone_ids) -> bool:
+        """Bypass the given zones and run an arming scenario with the user's PIN.
+
+        Zones are restored if any step fails, so a failed attempt never leaves
+        part of the system unprotected.
+
+        Args:
+            scenario_id: Arming scenario to execute
+            pin: PIN typed by the user; it authorizes both bypass and arming
+            zone_ids: Zones to exclude before arming
+
+        Returns:
+            True if the zones were bypassed and the scenario succeeded
+        """
+        temp_ws = None
+        login_id = None
+        bypassed: list = []
+        armed = False
+        try:
+            temp_ws = await self._open_temp_connection()
+            login_id, detail = await ws_login(temp_ws, pin, self._logger)
+            if login_id == -1:
+                self._last_command_detail = detail or "LOGIN_FAILED"
+                return False
+            for zone_id in zone_ids:
+                bypassed.append(zone_id)
+                if not await self._bypass_zone_on(temp_ws, login_id, pin, zone_id, "MAN_M"):
+                    return False
+            armed = await self._run_scenario_on(temp_ws, login_id, pin, scenario_id)
+            return armed
+        except Exception as e:
+            self._logger.error(f"Error arming with bypass: {e}")
+            return False
+        finally:
+            if not armed:
+                for zone_id in bypassed:
+                    try:
+                        await self._bypass_zone_on(temp_ws, login_id, pin, zone_id, "NO")
+                    except Exception as e:
+                        self._logger.error(f"Could not restore zone {zone_id}: {e}")
+            await self._cleanup_temp_connection(temp_ws, login_id)
 
     async def _cleanup_temp_connection(self, temp_ws, user_login_id) -> None:
         """Logout and close a temporary WebSocket connection.
@@ -269,6 +310,7 @@ class WebSocketManager:
         on_prolonged_connection_loss: Callable[[], Awaitable[None] | None] | None = None,
         brand: str = DEFAULT_BRAND,
         periodic_read_interval=None,
+        login_type: str = LoginType.USER,
     ):
         """Initialize WebSocket manager.
 
@@ -286,6 +328,8 @@ class WebSocketManager:
             periodic_read_interval: Seconds between periodic full-state reconciliation
                 reads (default: DEFAULT_SCAN_INTERVAL=60). 0 disables periodic polling
                 entirely, relying solely on realtime push updates from the panel.
+            login_type: "user" or "supervisor", used by the main connection. Actions
+                made with a PIN typed by a person always log in as user.
         """
         # Connection settings
         self._ip = ip
@@ -293,6 +337,7 @@ class WebSocketManager:
         self._pin = pin
         self._logger = logger
         self._brand = brand
+        self._login_type = login_type
 
         # WebSocket state
         self._ws = None
@@ -367,6 +412,7 @@ class WebSocketManager:
             "faults": [],
             "thermostats": [],
             "event_logs": [],
+            "updates": [],
         }
 
         # Connection metrics
@@ -692,7 +738,7 @@ class WebSocketManager:
                 self._logger.debug(f"[{time.time():.3f}] Starting login...")
                 async with self._ws_lock:
                     self._loginId, login_error_detail = await ws_login(
-                        self._ws, self._pin, self._logger
+                        self._ws, self._pin, self._logger, self._login_type
                     )
                 if self._loginId < 0:
                     self._logger.error(f"WebSocket login failed: {login_error_detail}")
@@ -1488,6 +1534,14 @@ class WebSocketManager:
         message_id = str(message.get("ID"))
         self._logger.debug(f"REALTIME registration response received for ID {message_id}")
 
+        # The response carries the current value of every registered status type
+        # (and some firmwares push later changes the same way): don't drop it.
+        snapshot = self._unwrap_payload_data(message.get("PAYLOAD", {}))
+        if message.get("PAYLOAD_TYPE") == "REGISTER_ACK" and snapshot:
+            # Set first: listeners may read the cache while handling the snapshot
+            self._realtime_registered = True
+            await self._handle_data_update(snapshot)
+
         realtime_data = self._pending_realtime.get(message_id)
         fallback_used = False
 
@@ -1562,6 +1616,7 @@ class WebSocketManager:
             "STATUS_TAMPERS": ["tampers"],
             "STATUS_FAULTS": ["faults"],
             "STATUS_TEMPERATURES": ["thermostats"],
+            "STATUS_UPDATE": ["updates"],
         }
 
         for status_payload_type, listener_types in status_handlers.items():
@@ -1594,7 +1649,7 @@ class WebSocketManager:
             entity_id = str(new_entity.get("ID", ""))
             if entity_id:
                 if entity_id in existing_dict:
-                    existing_dict[entity_id].update(new_entity)
+                    existing_dict[entity_id] = _deep_merge(existing_dict[entity_id], new_entity)
                 else:
                     existing_dict[entity_id] = new_entity
                 updates_count += 1
