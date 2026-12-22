@@ -9,7 +9,9 @@
           "pin": "PIN",
           "port": "Port",
           "ssl": "SSL",
-          "platforms": "Plattformar att inkludera"
+          "brand": "Enhetsmärke",
+          "platforms": "Plattformar att inkludera",
+          "login_type": "Inloggningstyp"
         }
       },
       "reconfigure": {
@@ -20,7 +22,9 @@
           "pin": "PIN",
           "port": "Port",
           "ssl": "SSL",
-          "platforms": "Plattformar att inkludera"
+          "brand": "Enhetsmärke",
+          "platforms": "Plattformar att inkludera",
+          "login_type": "Inloggningstyp"
         }
       }
     },
@@ -32,6 +36,27 @@
     "abort": {
       "already_configured": "Enheten är redan konfigurerad",
       "reconfigure_successful": "Ksenia Lares-konfigurationen uppdaterades"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ksenia Lares-alternativ",
+        "description": "Välj vilket delvis aktiverings-scenario som Aktivera Hemma (Arm Home) utför. Du kan även välja ett för Aktivera Natt (Arm Night) — det förblir inaktiverat tills du väljer ett. Du kan även ställa in avfrågningsintervallet, eller sätta det till 0 för att inaktivera avfrågning och enbart förlita dig på realtidsuppdateringar som skickas av centralapparaten.",
+        "data": {
+          "arm_home_scenario_id": "Scenario för Aktivera Hemma",
+          "arm_night_scenario_id": "Scenario för Aktivera Natt (valfritt)",
+          "scan_interval": "Avfrågningsintervall (sekunder, 0 = inaktiverat)",
+          "allow_bypass_arming": "Erbjud \"Larma med förbikoppling\": förbikopplar öppna dörrar/fönster och larmar"
+        }
+      }
+    },
+    "error": {
+      "scan_interval_too_low": "Avfrågningsintervallet måste vara 0 (inaktiverat) eller minst 10 sekunder."
+    },
+    "abort": {
+      "not_connected": "Det går inte att läsa in scenarier — integrationen är för närvarande inte ansluten till centralapparaten.",
+      "no_partial_scenarios": "Inget scenario för delvis aktivering (CAT=PARTIAL) hittades på centralapparaten — inget att konfigurera."
     }
   },
   "entity": {
@@ -68,6 +93,12 @@
       },
       "domus_light": {
         "name": "{name} Ljusintensitet"
+      },
+      "powerline_energy": {
+        "name": "{name} Energi"
+      },
+      "partition_arming_failed": {
+        "name": "{name} Aktiveringsfel"
       },
       "partition_status": {
         "name": "{name}",
@@ -169,9 +200,27 @@
         }
       }
     },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "eco": "Eco",
+              "standard": "Standard",
+              "comfort": "Komfort"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "zone_bypass": {
         "name": "Förbikoppling {zone_name}"
+      }
+    },
+    "binary_sensor": {
+      "firmware_update": {
+        "name": "Uppdatering av fast programvara"
       }
     }
   },
@@ -199,6 +248,18 @@
     },
     "arm_home_failed": {
       "message": "Aktiveringskommandot (hemma) misslyckades"
+    },
+    "arm_night_not_configured": {
+      "message": "Aktivera Natt är inte konfigurerat. Välj ett scenario för det i integrationens alternativ."
+    },
+    "arm_night_failed": {
+      "message": "Aktiveringskommandot (natt) misslyckades"
+    },
+    "bypass_arming_disabled": {
+      "message": "Larmning med förbikoppling är inte aktiverad i integrationens alternativ"
+    },
+    "arm_bypass_failed": {
+      "message": "Larmning med förbikoppling misslyckades"
     }
   },
   "selector": {
@@ -210,7 +271,20 @@
         "switch": "Brytare",
         "light": "Ljus",
         "cover": "Lucka",
-        "button": "Knapp"
+        "button": "Knapp",
+        "climate": "Klimat (Kronotermostaten)"
+      }
+    },
+    "brand": {
+      "options": {
+        "ksenia": "Ksenia",
+        "bticino": "BTicino"
+      }
+    },
+    "login_type": {
+      "options": {
+        "user": "Användare",
+        "supervisor": "Supervisor"
       }
     }
   }

@@ -23,10 +23,21 @@ async def async_get_config_entry_diagnostics(
     - Entity registry data
     - Real-time data snapshots
     """
-    ws_manager = hass.data[DOMAIN]["ws_manager"]
+    ws_manager = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("ws_manager")
 
     # Gather entity information
     entities_data = _collect_entity_diagnostics(hass, entry)
+
+    if ws_manager is None:
+        # Entry is still in setup_retry (e.g. connection/authentication failed) so
+        # no WebSocketManager has been created yet - return what we can without it.
+        return {
+            "config_entry": _get_config_entry_info(entry),
+            "connection": {"connected": False, "state": "not_initialized"},
+            "system_info": None,
+            "entities": entities_data,
+            "websocket_data": None,
+        }
 
     # Get system information
     system_info = await ws_manager.getSystemVersion()
@@ -37,13 +48,34 @@ async def async_get_config_entry_diagnostics(
     # Gather WebSocket data snapshots
     ws_data = _collect_websocket_data(ws_manager)
 
-    return {
-        "config_entry": _get_config_entry_info(entry),
-        "connection": connection_status,
-        "system_info": system_info,
-        "entities": entities_data,
-        "websocket_data": ws_data,
-    }
+    mac = (system_info or {}).get("MAC")
+    return _redact(
+        {
+            "config_entry": _get_config_entry_info(entry),
+            "connection": connection_status,
+            "system_info": system_info,
+            "entities": entities_data,
+            "websocket_data": ws_data,
+        },
+        mac,
+    )
+
+
+_REDACT_KEYS = {"PIN", "MAC", "SN", "ID_LOGIN", "login_id"}
+
+
+def _redact(data: Any, mac: str | None) -> Any:
+    """Hide credentials and hardware identifiers, so the file can be shared."""
+    if isinstance(data, dict):
+        return {
+            key: "**REDACTED**" if key in _REDACT_KEYS else _redact(value, mac)
+            for key, value in data.items()
+        }
+    if isinstance(data, list):
+        return [_redact(item, mac) for item in data]
+    if mac and isinstance(data, str):
+        return data.replace(mac, "**REDACTED**")
+    return data
 
 
 def _get_config_entry_info(entry: ConfigEntry) -> dict[str, Any]:
@@ -119,4 +151,6 @@ def _collect_websocket_data(ws_manager) -> dict[str, Any]:
             for listener_type, callbacks in ws_manager.listeners.items()
         },
         "pending_commands": len(ws_manager._pending_commands),
+        # Raw data as sent by the panel: needed to support new device types
+        "panel_data": ws_manager._readData,
     }

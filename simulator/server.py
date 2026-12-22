@@ -59,6 +59,7 @@ DOMUS_LABEL = "Living Room Domus"
 # Output labels
 OUTPUT_LABEL_SIREN = "Outdoor siren"
 OUTPUT_LABEL_LIGHT = "Hall light"
+OUTPUT_LABEL_DIMLIGHT = "Kitchen light"
 OUTPUT_LABEL_COVER = "Living Room Blinds"
 
 # Partition labels
@@ -69,6 +70,7 @@ PARTITION_LABEL_VOLUME = "Volume/Motion Detection"
 SCENARIO_LABEL_DISARM = "Disarm"
 SCENARIO_LABEL_ARM_AWAY = "Arm Away"
 SCENARIO_LABEL_ARM_HOME = "Arm Home"
+SCENARIO_LABEL_ARM_MOTION = "ARM MOTION"
 
 # Tamper status codes
 TAMPER_OK = "OK"
@@ -89,7 +91,14 @@ ZONE_5 = "5"
 # Output IDs
 OUTPUT_SIREN = "1"
 OUTPUT_LIGHT = "2"
-OUTPUT_COVER = "3"
+OUTPUT_DIMLIGHT = "3"
+OUTPUT_COVER = "4"
+
+# Thermostat zone (TEMPERATURES.ID / STATUS_TEMPERATURES.ID)
+THERMO_SENSOR_ID = "1"
+# Thermostat config (CFG_THERMOSTATS.ID, linked via TEMPERATURES.ID_TH)
+THERMO_ID = "1"
+THERMO_LABEL = "Living Room Thermostat"
 
 # ============================================================================
 # Utility Functions
@@ -245,12 +254,16 @@ class SimulatorState:
         self.partitions = self._init_partitions()
         self.bus_has = self._init_bus_has()
         self.bus_ha_sensors = self._init_bus_ha_sensors()
+        self.temperatures = self._init_temperatures()
+        self.thermostat_configs = self._init_thermostat_configs()
+        self.status_temperatures = self._init_status_temperatures()
 
     def _init_output_configs(self) -> Dict[str, Dict[str, Any]]:
         """Initialize output configuration (matches real hardware OUTPUTS format)."""
         return {
             OUTPUT_SIREN: {"ID": OUTPUT_SIREN, "DES": OUTPUT_LABEL_SIREN, "CNV": "H", "CAT": "GEN", "MOD": "A"},
             OUTPUT_LIGHT: {"ID": OUTPUT_LIGHT, "DES": OUTPUT_LABEL_LIGHT, "CAT": "GEN", "MOD": "A"},
+            OUTPUT_DIMLIGHT: {"ID": OUTPUT_DIMLIGHT, "DES": OUTPUT_LABEL_DIMLIGHT, "CAT": "LIGHT", "MOD": "AN"},
             OUTPUT_COVER: {"ID": OUTPUT_COVER, "DES": OUTPUT_LABEL_COVER, "CAT": "ROLL", "MOD": "A"},
         }
 
@@ -259,6 +272,7 @@ class SimulatorState:
         return {
             OUTPUT_SIREN: {"ID": OUTPUT_SIREN, "STA": "OFF"},
             OUTPUT_LIGHT: {"ID": OUTPUT_LIGHT, "STA": "OFF"},
+            OUTPUT_DIMLIGHT: {"ID": OUTPUT_DIMLIGHT, "STA": "OFF", "POS": "50"},
             OUTPUT_COVER: {"ID": OUTPUT_COVER, "STA": "OFF", "POS": "0"},
         }
 
@@ -421,6 +435,45 @@ class SimulatorState:
                 "FW": "0.0.38",
                 "HW": "k035",
                 "INFO": []
+            }
+        }
+
+    def _init_temperatures(self) -> Dict[str, Dict[str, Any]]:
+        """Initialize TEMPERATURES config (zone name + sensor-to-thermostat link)."""
+        return {
+            THERMO_SENSOR_ID: {
+                "ID": THERMO_SENSOR_ID,
+                "DES": THERMO_LABEL,
+                "TYP": "DOMUS",
+                "ID_TH": THERMO_ID,
+            }
+        }
+
+    def _init_thermostat_configs(self) -> Dict[str, Dict[str, Any]]:
+        """Initialize CFG_THERMOSTATS (mode, season, setpoints per season)."""
+        return {
+            THERMO_ID: {
+                "ID": THERMO_ID,
+                "ACT_MODE": "OFF",
+                "ACT_SEA": "WIN",
+                "WIN": {"T1": "18.0", "T2": "20.0", "T3": "22.0", "TM": "20.0"},
+                "SUM": {"T1": "24.0", "T2": "26.0", "T3": "28.0", "TM": "26.0"},
+            }
+        }
+
+    def _init_status_temperatures(self) -> Dict[str, Dict[str, Any]]:
+        """Initialize STATUS_TEMPERATURES (current temp + realtime thermostat status)."""
+        return {
+            THERMO_SENSOR_ID: {
+                "ID": THERMO_SENSOR_ID,
+                "TEMP": "19.5",
+                "THERM": {
+                    "ACT_MODEL": "OFF",
+                    "ACT_SEA": "WIN",
+                    "TEMP_THR": {"T": "T2", "VAL": "20.0"},
+                    "OUT_STATUS": "OFF",
+                    "ACT_TOF": "F",
+                },
             }
         }
 
@@ -754,7 +807,7 @@ async def delayed_entry_delay_expired(partition_id: str) -> None:
 
         # Activate siren
         state.outputs[OUTPUT_SIREN]["STA"] = "ON"
-        outputs_update = [{**state.outputs[o]} for o in [OUTPUT_SIREN, OUTPUT_LIGHT]]
+        outputs_update = [{**state.outputs[o]} for o in [OUTPUT_SIREN, OUTPUT_LIGHT, OUTPUT_DIMLIGHT]]
         await state.broadcast_realtime({"STATUS_OUTPUTS": outputs_update})
         logger.info(f"[SIMULATOR] Siren activated")
 
@@ -816,6 +869,14 @@ async def execute_scenario(sid: str):
             "P",
             {PARTITION_1: ARM_STATE_DELAYED_ARM, PARTITION_2: ARM_STATE_DISARMED},
             ([PARTITION_1], "P", "P"),  # Args for handle_delayed_arm
+        ),
+        "4": (
+            "PARM",
+            LOG_EVENT_AREA_ARMED,
+            "P_OUT",
+            "P",
+            {PARTITION_1: ARM_STATE_DISARMED, PARTITION_2: ARM_STATE_DELAYED_ARM},
+            ([PARTITION_2], "P", "P"),  # Args for handle_delayed_arm
         ),
     }
 
@@ -1016,7 +1077,7 @@ def initial_read_payload(types: List[str]) -> Dict[str, Any]:
             payload["STATUS_CONNECTION"] = connection_status_payload()
         elif t == "STATUS_PANEL":
             payload["STATUS_PANEL"] = panel_status_payload()
-        elif t == "FAULTS":
+        elif t == "STATUS_FAULTS":
             payload["STATUS_FAULTS"] = [{
                 "PS_MISS": [], "PS_LOW": [], "PS_FAULT": [], "FUSE": [],
                 "LOW_BATT": [], "BAD_BATT": [], "LOST_BUS": [], "LOST_WLS": [],
@@ -1024,7 +1085,7 @@ def initial_read_payload(types: List[str]) -> Dict[str, Any]:
                 "MOBILE": [], "SIM_DATE": [], "SIM_CRE": [], "COMMUNICATION": [],
                 "SIAIP_SUP": [], "SYSTEM": [], "LOST_IP_PER": [],
             }]
-        elif t == "TAMPERS":
+        elif t == "STATUS_TAMPERS":
             payload["STATUS_TAMPERS"] = [{
                 "PANEL": [], "BUS_PER": [], "WLS_PER": [], "JAM_868": [],
                 "LOST_BUS": [], "LOST_WLS": [], "ZONE": [], "LOST_IP_PER": [], "IP_PER": [],
@@ -1038,6 +1099,7 @@ def initial_read_payload(types: List[str]) -> Dict[str, Any]:
                 {"ID": "1", "DES": SCENARIO_LABEL_DISARM, "PIN": "P", "CAT": "DISARM"},
                 {"ID": "2", "DES": SCENARIO_LABEL_ARM_AWAY, "PIN": "P", "CAT": "ARM"},
                 {"ID": "3", "DES": SCENARIO_LABEL_ARM_HOME, "PIN": "P", "CAT": "PARTIAL"},
+                {"ID": "4", "DES": SCENARIO_LABEL_ARM_MOTION, "PIN": "P", "CAT": "PARTIAL"},
             ]
         elif t == "STATUS_ZONES":
             # Return runtime zone state (includes BYP field)
@@ -1050,6 +1112,12 @@ def initial_read_payload(types: List[str]) -> Dict[str, Any]:
             payload["STATUS_PARTITIONS"] = [
                 get_partition_status_data(state.partitions[p]) for p in [PARTITION_1, PARTITION_2]
             ]
+        elif t == "TEMPERATURES":
+            payload["TEMPERATURES"] = list(state.temperatures.values())
+        elif t == "CFG_THERMOSTATS":
+            payload["CFG_THERMOSTATS"] = list(state.thermostat_configs.values())
+        elif t == "STATUS_TEMPERATURES":
+            payload["STATUS_TEMPERATURES"] = list(state.status_temperatures.values())
 
     return payload
 
@@ -1121,6 +1189,7 @@ async def home(request: Request) -> str:
         {"ID": "1", "DES": SCENARIO_LABEL_DISARM},
         {"ID": "2", "DES": SCENARIO_LABEL_ARM_AWAY},
         {"ID": "3", "DES": SCENARIO_LABEL_ARM_HOME},
+        {"ID": "4", "DES": SCENARIO_LABEL_ARM_MOTION},
     ]
     scenarios_rows = "".join(
         f"<tr><td>{s['ID']}</td><td>{s['DES']}</td><td><button onclick=exeScenario('{s['ID']}')>Execute</button></td></tr>"
@@ -1443,9 +1512,10 @@ async def api_state() -> Dict[str, Any]:
             for s in state.bus_ha_sensors.values()
         ],
         "scenarios": [
-            {"ID": "1", "DES": SCENARIO_LABEL_DISARM},
-            {"ID": "2", "DES": SCENARIO_LABEL_ARM_AWAY},
-            {"ID": "3", "DES": SCENARIO_LABEL_ARM_HOME},
+            {"ID": "1", "DES": SCENARIO_LABEL_DISARM, "PIN": "P", "CAT": "DISARM"},
+            {"ID": "2", "DES": SCENARIO_LABEL_ARM_AWAY, "PIN": "P", "CAT": "ARM"},
+            {"ID": "3", "DES": SCENARIO_LABEL_ARM_HOME, "PIN": "P", "CAT": "PARTIAL"},
+            {"ID": "4", "DES": SCENARIO_LABEL_ARM_MOTION, "PIN": "P", "CAT": "PARTIAL"},
         ],
         "logs": state.logs[-20:],
     }
@@ -1459,6 +1529,22 @@ async def api_toggle_output(output_id: str) -> Response:
         if not output:
             return JSONResponse(status_code=404, content={"detail": "Output not found"})
         output["STA"] = "OFF" if output["STA"].upper() == "ON" else "ON"
+        await state.broadcast_realtime({"STATUS_OUTPUTS": [output]})
+        return JSONResponse(content=output)
+
+@app.post("/api/outputs/{output_id}/command", response_model=None)
+async def api_output_command(output_id: str, request: Request) -> Response:
+    """Send a command to an output (brightness position)."""
+    body = await request.json()
+    cmd = str(body.get("pos", "")).upper()
+    async with state.lock:
+        output = state.outputs.get(output_id)
+        if not output or state.output_configs.get(output_id, {}).get("CAT") != "LIGHT":
+            return JSONResponse(status_code=404, content={"detail": "Light not found"})
+        if cmd.isdigit():
+            output["POS"] = str(max(0, min(100, int(cmd))))
+        else:
+            return JSONResponse(status_code=400, content={"detail": f"Unknown command: {cmd}"})
         await state.broadcast_realtime({"STATUS_OUTPUTS": [output]})
         return JSONResponse(content=output)
 
@@ -1826,6 +1912,18 @@ async def handle_websocket_realtime(ws: WebSocket, msg_id: str, payload_type: st
         ],
         "STATUS_CONNECTION": connection_status_payload(),
         "STATUS_PANEL": panel_status_payload(),
+        "STATUS_TEMPERATURES": list(state.status_temperatures.values()),
+        "STATUS_FAULTS": [{
+            "PS_MISS": [], "PS_LOW": [], "PS_FAULT": [], "FUSE": [],
+            "LOW_BATT": [], "BAD_BATT": [], "LOST_BUS": [], "LOST_WLS": [],
+            "ZONE": [], "LAN_ETH": [], "REM_ETH": [], "PSTN": [],
+            "MOBILE": [], "SIM_DATE": [], "SIM_CRE": [], "COMMUNICATION": [],
+            "SIAIP_SUP": [], "SYSTEM": [], "LOST_IP_PER": [],
+        }],
+        "STATUS_TAMPERS": [{
+            "PANEL": [], "BUS_PER": [], "WLS_PER": [], "JAM_868": [],
+            "LOST_BUS": [], "LOST_WLS": [], "ZONE": [], "LOST_IP_PER": [], "IP_PER": [],
+        }],
     }
     response = build_message(
         cmd="REALTIME_RES",
@@ -1947,6 +2045,99 @@ async def handle_websocket_cmd_byp_zone(ws: WebSocket, msg_id: str, payload: Dic
                     payload={"RESULT": "OK", "RESULT_DETAIL": "CMD_PROCESSED"},
                 )
                 await ws.send_text(response)
+
+
+async def handle_websocket_write_cfg(
+    ws: WebSocket, msg_id: str, payload_type: str, payload: Dict[str, Any]
+) -> None:
+    """Handle WRITE_CFG command.
+
+    Per the Ksenia SDK, WRITE_CFG's PAYLOAD_TYPE is always "CFG_ALL" - the
+    structure(s) being written are identified by their key(s) inside PAYLOAD
+    (e.g. "CFG_THERMOSTATS"), not by PAYLOAD_TYPE. We validate that contract
+    strictly (reject anything else with an explicit FAIL) rather than silently
+    tolerate a non-compliant PAYLOAD_TYPE, since the whole point of this
+    handler existing is to catch that class of client bug locally instead of
+    only against a live panel.
+    """
+    if payload_type != "CFG_ALL":
+        response = build_message(
+            cmd="WRITE_CFG_RES",
+            msg_id=msg_id,
+            payload_type="CFG_ALL",
+            payload={"RESULT": "FAIL", "RESULT_DETAIL": "UNKNOWN_WRITE_CFG_TYPE"},
+        )
+        await ws.send_text(response)
+        return
+
+    if "CFG_THERMOSTATS" in payload:
+        await handle_websocket_write_cfg_thermostats(ws, msg_id, payload)
+    else:
+        response = build_message(
+            cmd="WRITE_CFG_RES",
+            msg_id=msg_id,
+            payload_type="CFG_ALL",
+            payload={"RESULT": "FAIL", "RESULT_DETAIL": "UNKNOWN_WRITE_CFG_TYPE"},
+        )
+        await ws.send_text(response)
+
+
+async def handle_websocket_write_cfg_thermostats(
+    ws: WebSocket, msg_id: str, payload: Dict[str, Any]
+) -> None:
+    """Handle WRITE_CFG carrying a CFG_THERMOSTATS structure: update mode/season/setpoints.
+
+    Per the SDK, PIN is only mandatory here for ERGO-T/IP_SUPERV logins; a
+    USER-type login (as the LOGIN command always establishes) may omit it.
+    We accept it either way but don't reject a request that omits it, unlike
+    CMD_USR/CLEAR/CMD_BYP_ZONE where PIN is always required.
+    """
+    entries = payload.get("CFG_THERMOSTATS", [])
+    updated_status = []
+    async with state.lock:
+        for entry in entries:
+            tid = str(entry.get("ID"))
+            cfg = state.thermostat_configs.get(tid)
+            if cfg is None:
+                continue
+            for key, value in entry.items():
+                if key == "ID":
+                    continue
+                if isinstance(value, dict) and isinstance(cfg.get(key), dict):
+                    cfg[key].update(value)
+                else:
+                    cfg[key] = value
+
+            # Reflect the config change into STATUS_TEMPERATURES, same as the real
+            # panel confirming a mode/setpoint change via realtime push.
+            sensor_id = next(
+                (sid for sid, t in state.temperatures.items() if t.get("ID_TH") == tid),
+                None,
+            )
+            if sensor_id is not None:
+                therm = state.status_temperatures[sensor_id]["THERM"]
+                therm["ACT_MODEL"] = cfg.get("ACT_MODE", therm.get("ACT_MODEL"))
+                therm["ACT_SEA"] = cfg.get("ACT_SEA", therm.get("ACT_SEA"))
+                season_cfg = cfg.get(therm["ACT_SEA"], {})
+                if "TM" in season_cfg:
+                    therm["TEMP_THR"] = {"T": "TM", "VAL": season_cfg["TM"]}
+                therm["OUT_STATUS"] = (
+                    "OFF" if therm["ACT_MODEL"] == "OFF" else therm.get("OUT_STATUS", "OFF")
+                )
+                updated_status.append(dict(state.status_temperatures[sensor_id]))
+
+    if updated_status:
+        await state.broadcast_realtime({"STATUS_TEMPERATURES": updated_status})
+
+    response = build_message(
+        cmd="WRITE_CFG_RES",
+        msg_id=msg_id,
+        payload_type="CFG_ALL",
+        # "WRITE_OK" per the SDK's WRITE_CFG_RES example (CMD_USR_RES uses
+        # "CMD_PROCESSED" instead - different command family, different detail).
+        payload={"RESULT": "OK", "RESULT_DETAIL": "WRITE_OK"},
+    )
+    await ws.send_text(response)
 
 
 async def handle_websocket_logs(ws: WebSocket, msg_id: str, payload: Dict[str, Any]) -> None:
@@ -2093,6 +2284,8 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         payload={"RESULT": "FAIL", "RESULT_DETAIL": "UNKNOWN_CMD_USR"},
                     )
                     await ws.send_text(response)
+            elif cmd == "WRITE_CFG":
+                await handle_websocket_write_cfg(ws, msg_id, payload_type, payload)
             elif cmd == "LOGS":
                 await handle_websocket_logs(ws, msg_id, payload)
             elif cmd == "CLEAR":

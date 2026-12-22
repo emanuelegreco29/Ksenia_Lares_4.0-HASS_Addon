@@ -21,7 +21,9 @@ import websockets
 from websockets.asyncio.client import connect as ws_connect
 from websockets.typing import Subprotocol
 
+from .const import DEFAULT_BRAND, DEFAULT_SCAN_INTERVAL, DeviceBrand, LoginType
 from .wscall import (
+    _build_message,
     bypassZone,
     clearCommunications,
     clearCyclesOrMemories,
@@ -32,6 +34,7 @@ from .wscall import (
     readData,
     realtime,
     setOutput,
+    writeThermostatConfig,
     ws_login,
     ws_logout,
 )
@@ -50,8 +53,22 @@ MAX_RETRY_DELAY = 300  # 5 minutes max
 COMMAND_TIMEOUT = 5  # Timeout for command execution (seconds)
 DATA_WAIT_TIMEOUT = 10
 RECV_TIMEOUT = 3
-CONNECTION_HEALTH_CHECK = 120  # 2 minutes
-PERIODIC_READ_INTERVAL = 60  # Periodic state reconciliation
+CONNECTION_HEALTH_CHECK = 120  # 2 minutes; floor for the dynamic health-check threshold
+
+# Status payload types whose single entry is an aggregate object (category name
+# -> array of detail objects) with no "ID" field, unlike STATUS_PANEL/STATUS_SYSTEM.
+_IDLESS_SINGLETON_STATUS_TYPES = frozenset({"STATUS_TAMPERS", "STATUS_FAULTS"})
+
+
+def _deep_merge(existing: dict, update: dict) -> dict:
+    """Merge a partial status entity, keeping nested fields missing from the update."""
+    merged = dict(existing)
+    for key, value in update.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
 
 
 class ConnectionState(Enum):
@@ -161,29 +178,8 @@ class WebSocketManager:
         user_login_id = None
 
         try:
-            # Build WebSocket URI matching main connection's security setting
-            # Use wss:// for secure connections, ws:// for unencrypted
-            uri = (
-                f"wss://{self._ip}:{self._port}/KseniaWsock"
-                if self._connSecure
-                else f"ws://{self._ip}:{self._port}/KseniaWsock"
-            )
-            # Create fresh SSL context if secure connection is used
-            if self._connSecure:
-                ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
-                ssl_ctx.verify_mode = ssl.CERT_NONE
-                ssl_ctx.options |= 0x4  # ssl.OP_LEGACY_SERVER_CONNECT
-            else:
-                ssl_ctx = None
-
             self._logger.debug(f"Opening temporary connection for scenario {scenario_id} execution")
-
-            # Open temporary WebSocket connection with 5-second timeout
-            # This connection is only for this specific scenario execution
-            temp_ws = await asyncio.wait_for(
-                ws_connect(uri, ssl=ssl_ctx, subprotocols=[Subprotocol("KS_WSOCK")]),
-                timeout=5,
-            )
+            temp_ws = await self._open_temp_connection()
 
             self._logger.debug("Temporary connection established, logging in with user PIN")
 
@@ -200,36 +196,7 @@ class WebSocketManager:
                 return False
 
             self._logger.debug(f"User login successful with session ID: {user_login_id}")
-
-            # Execute scenario directly on the temporary connection (blocking pattern)
-            # We use blocking recv() here because this connection is temporary
-            # and dedicated only to this scenario execution
-            payload = {
-                "ID_LOGIN": str(user_login_id),  # Use temporary user session, not main session
-                "PIN": str(pin),
-                "SCENARIO": {"ID": str(scenario_id)},
-            }
-
-            from .crc import addCRC
-
-            message = {
-                "SENDER": "HomeAssistant",
-                "RECEIVER": "",
-                "CMD": "CMD_USR",
-                "ID": str(int(time.time() * 1000) % 100000),
-                "PAYLOAD_TYPE": "CMD_EXE_SCENARIO",
-                "PAYLOAD": payload,
-                "TIMESTAMP": str(int(time.time())),
-                "CRC_16": "0x0000",
-            }
-            json_cmd = addCRC(json.dumps(message, separators=(",", ":")))
-
-            self._logger.debug(f"Sending scenario {scenario_id} command on temporary connection")
-            await temp_ws.send(json_cmd)
-
-            # Wait for response on temporary connection (5-second timeout)
-            self._logger.debug(f"Waiting for scenario {scenario_id} response (5s timeout)")
-            return await self._await_scenario_response(temp_ws, scenario_id)
+            return await self._run_scenario_on(temp_ws, user_login_id, pin, scenario_id)
 
         except TimeoutError:
             self._logger.error(f"Timeout executing scenario {scenario_id}")
@@ -239,6 +206,80 @@ class WebSocketManager:
             return False
         finally:
             await self._cleanup_temp_connection(temp_ws, user_login_id)
+
+    async def _open_temp_connection(self):
+        """Open a short lived connection, leaving the main session untouched."""
+        scheme = "wss" if self._connSecure else "ws"
+        return await asyncio.wait_for(
+            ws_connect(
+                f"{scheme}://{self._ip}:{self._port}/KseniaWsock",
+                ssl=self._build_ssl_context() if self._connSecure else None,
+                subprotocols=[Subprotocol("KS_WSOCK")],
+            ),
+            timeout=5,
+        )
+
+    async def _run_scenario_on(self, temp_ws, login_id, pin, scenario_id) -> bool:
+        """Execute a scenario on a temporary connection."""
+        payload = {
+            "ID_LOGIN": str(login_id),
+            "PIN": str(pin),
+            "SCENARIO": {"ID": str(scenario_id)},
+        }
+        await temp_ws.send(_build_message("CMD_USR", "CMD_EXE_SCENARIO", payload))
+        return await self._await_scenario_response(temp_ws, scenario_id)
+
+    async def _bypass_zone_on(self, temp_ws, login_id, pin, zone_id, mode) -> bool:
+        """Bypass or restore a zone on a temporary connection."""
+        payload = {
+            "ID_LOGIN": str(login_id),
+            "PIN": str(pin),
+            "ZONE": {"ID": str(zone_id), "BYP": mode},
+        }
+        await temp_ws.send(_build_message("CMD_USR", "CMD_BYP_ZONE", payload))
+        return await self._await_scenario_response(temp_ws, f"bypass of zone {zone_id}")
+
+    async def arm_with_bypass(self, scenario_id, pin, zone_ids) -> bool:
+        """Bypass the given zones and run an arming scenario with the user's PIN.
+
+        Zones are restored if any step fails, so a failed attempt never leaves
+        part of the system unprotected.
+
+        Args:
+            scenario_id: Arming scenario to execute
+            pin: PIN typed by the user; it authorizes both bypass and arming
+            zone_ids: Zones to exclude before arming
+
+        Returns:
+            True if the zones were bypassed and the scenario succeeded
+        """
+        temp_ws = None
+        login_id = None
+        bypassed: list = []
+        armed = False
+        try:
+            temp_ws = await self._open_temp_connection()
+            login_id, detail = await ws_login(temp_ws, pin, self._logger)
+            if login_id == -1:
+                self._last_command_detail = detail or "LOGIN_FAILED"
+                return False
+            for zone_id in zone_ids:
+                bypassed.append(zone_id)
+                if not await self._bypass_zone_on(temp_ws, login_id, pin, zone_id, "MAN_M"):
+                    return False
+            armed = await self._run_scenario_on(temp_ws, login_id, pin, scenario_id)
+            return armed
+        except Exception as e:
+            self._logger.error(f"Error arming with bypass: {e}")
+            return False
+        finally:
+            if not armed:
+                for zone_id in bypassed:
+                    try:
+                        await self._bypass_zone_on(temp_ws, login_id, pin, zone_id, "NO")
+                    except Exception as e:
+                        self._logger.error(f"Could not restore zone {zone_id}: {e}")
+            await self._cleanup_temp_connection(temp_ws, login_id)
 
     async def _cleanup_temp_connection(self, temp_ws, user_login_id) -> None:
         """Logout and close a temporary WebSocket connection.
@@ -267,6 +308,9 @@ class WebSocketManager:
         logger,
         max_retries=None,
         on_prolonged_connection_loss: Callable[[], Awaitable[None] | None] | None = None,
+        brand: str = DEFAULT_BRAND,
+        periodic_read_interval=None,
+        login_type: str = LoginType.USER,
     ):
         """Initialize WebSocket manager.
 
@@ -278,12 +322,22 @@ class WebSocketManager:
             max_retries: Maximum number of connection retries (default: MAX_RETRIES=20)
             on_prolonged_connection_loss: Optional async callback invoked when runtime
                 reconnection is exhausted and manager enters unrecoverable state.
+            brand: Device brand ("ksenia" or "bticino"), selects TLS settings used
+                for secure connections. BTicino panels (e.g. 4200C) need relaxed
+                cipher settings that plain Ksenia panels don't require.
+            periodic_read_interval: Seconds between periodic full-state reconciliation
+                reads (default: DEFAULT_SCAN_INTERVAL=60). 0 disables periodic polling
+                entirely, relying solely on realtime push updates from the panel.
+            login_type: "user" or "supervisor", used by the main connection. Actions
+                made with a PIN typed by a person always log in as user.
         """
         # Connection settings
         self._ip = ip
         self._port = port
         self._pin = pin
         self._logger = logger
+        self._brand = brand
+        self._login_type = login_type
 
         # WebSocket state
         self._ws = None
@@ -293,6 +347,12 @@ class WebSocketManager:
         self._connection_state = ConnectionState.DISCONNECTED
         self._connSecure = False
         self._last_message_time = 0
+        self._periodic_read_interval = (
+            periodic_read_interval if periodic_read_interval is not None else DEFAULT_SCAN_INTERVAL
+        )
+        # Only meaningful when polling is on; scales with it so the watchdog never
+        # fires before at least two periodic reads could plausibly have happened.
+        self._health_check_interval = max(CONNECTION_HEALTH_CHECK, self._periodic_read_interval * 2)
 
         # Background tasks
         self._listener_task = None
@@ -330,6 +390,11 @@ class WebSocketManager:
         # Periodic read for state reconciliation
         self._last_periodic_read = 0
 
+        # Pending open-zone snapshots for in-progress arming attempts, keyed by
+        # partition ID; written when a partition enters exit delay, consumed
+        # when a matching PARMF ("arming failed") log event arrives.
+        self._pending_arming_snapshots: dict[str, list[str]] = {}
+
         # Entity listeners for real-time updates
         self.listeners = {
             "lights": [],
@@ -340,10 +405,14 @@ class WebSocketManager:
             "partitions": [],
             "zones": [],
             "systems": [],
-            "connection": [],
+            "connection": [],  # Real STATUS_CONNECTION data from the panel (list of connection objects)
+            "availability": [],  # WS lifecycle ping (dict) - connect/disconnect/reconnect notifications
             "panel": [],
             "tampers": [],
             "faults": [],
+            "thermostats": [],
+            "event_logs": [],
+            "updates": [],
         }
 
         # Connection metrics
@@ -358,7 +427,7 @@ class WebSocketManager:
         # Debug mode based on logger level (safe for mocks)
         try:
             self._debug_mode = logger.getEffectiveLevel() <= logging.DEBUG
-        except (TypeError, AttributeError):
+        except TypeError, AttributeError:
             # Handle test mocks or non-standard loggers
             self._debug_mode = False
 
@@ -395,13 +464,18 @@ class WebSocketManager:
         return self._connection_state == ConnectionState.CONNECTED
 
     async def _notify_connection_state_change(self) -> None:
-        """Notify listeners about connection state transitions."""
+        """Notify listeners about connection state transitions.
+
+        Uses the "availability" channel, distinct from "connection" (which
+        carries the real STATUS_CONNECTION list payload from the panel) -
+        this is just a lifecycle ping for entities to refresh `available`.
+        """
         payload = {
             "state": self._connection_state.value,
             "available": self.available,
         }
         try:
-            await self._notify_listeners(["connection"], payload)
+            await self._notify_listeners(["availability"], payload)
         except Exception as err:
             self._logger.debug("Error notifying connection listeners: %s", err)
 
@@ -516,6 +590,18 @@ class WebSocketManager:
         """
         return self._readData is not None
 
+    def set_pending_arming_snapshot(self, partition_id: str, zone_names: list) -> None:
+        """Store the open-zone snapshot captured when a partition entered exit delay."""
+        self._pending_arming_snapshots[str(partition_id)] = zone_names
+
+    def pop_pending_arming_snapshot(self, partition_id: str):
+        """Remove and return the pending open-zone snapshot for a partition, if any."""
+        return self._pending_arming_snapshots.pop(str(partition_id), None)
+
+    def pending_arming_partition_ids(self) -> list:
+        """Return the IDs of partitions currently awaiting arming-failure confirmation."""
+        return list(self._pending_arming_snapshots.keys())
+
     def register_listener(self, entity_type, callback):
         """Register callback for entity type real-time updates.
 
@@ -599,6 +685,22 @@ class WebSocketManager:
         """
         await self._connect_with_uri(f"ws://{self._ip}:{self._port}/KseniaWsock", ssl=None)
 
+    def _build_ssl_context(self) -> ssl.SSLContext:
+        """Build a fresh SSL context for the secure WebSocket connection.
+
+        A fresh context is created for each connection attempt to avoid state
+        corruption. BTicino panels (e.g. 4200C) only offer legacy ciphers
+        (AES128-SHA) and need the OpenSSL security level relaxed, or the TLS
+        handshake fails before the connection can be established; Ksenia-branded
+        panels connect fine with the default security level.
+        """
+        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+        ssl_ctx.options |= 0x4  # ssl.OP_LEGACY_SERVER_CONNECT
+        if self._brand == DeviceBrand.BTICINO:
+            ssl_ctx.set_ciphers("ALL@SECLEVEL=1")
+        return ssl_ctx
+
     async def connectSecure(self):
         """Establish SSL/TLS encrypted WebSocket connection to panel.
 
@@ -608,10 +710,7 @@ class WebSocketManager:
         Raises:
             Logs critical error if maximum retries exceeded.
         """
-        # Create fresh SSL context for each connection attempt to avoid state corruption
-        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
-        ssl_ctx.verify_mode = ssl.CERT_NONE
-        ssl_ctx.options |= 0x4  # ssl.OP_LEGACY_SERVER_CONNECT
+        ssl_ctx = self._build_ssl_context()
         await self._connect_with_uri(f"wss://{self._ip}:{self._port}/KseniaWsock", ssl=ssl_ctx)
 
     async def _connect_with_uri(self, uri, ssl):
@@ -639,7 +738,7 @@ class WebSocketManager:
                 self._logger.debug(f"[{time.time():.3f}] Starting login...")
                 async with self._ws_lock:
                     self._loginId, login_error_detail = await ws_login(
-                        self._ws, self._pin, self._logger
+                        self._ws, self._pin, self._logger, self._login_type
                     )
                 if self._loginId < 0:
                     self._logger.error(f"WebSocket login failed: {login_error_detail}")
@@ -666,7 +765,13 @@ class WebSocketManager:
                 self._running = True
                 self._listener_task = asyncio.create_task(self.listener())
                 self._command_task = asyncio.create_task(self.process_command_queue())
-                self._health_task = asyncio.create_task(self._monitor_connection_health())
+                if self._periodic_read_interval > 0:
+                    self._health_task = asyncio.create_task(self._monitor_connection_health())
+                else:
+                    self._logger.info(
+                        "Connection-health watchdog disabled — relying on the WebSocket "
+                        "ping/pong keepalive and the listener's own disconnect detection"
+                    )
 
                 # Retrieve initial data (listener must be running to handle responses)
                 self._logger.info(f"[{time.time():.3f}] Starting initial data fetch...")
@@ -678,7 +783,15 @@ class WebSocketManager:
                     raise ConnectionError(f"Initial data fetch failed: {e}") from e
 
                 # Start remaining background tasks
-                self._periodic_task = asyncio.create_task(self._periodic_read_task())
+                if self._periodic_read_interval > 0:
+                    self._periodic_task = asyncio.create_task(self._periodic_read_task())
+                    self._logger.info(
+                        "Periodic state polling enabled every %ss", self._periodic_read_interval
+                    )
+                else:
+                    self._logger.info(
+                        "Periodic state polling disabled — relying solely on realtime push updates"
+                    )
                 self._retries = 0
                 self._prolonged_loss_callback_invoked = False
                 # Reset max_retries to default after successful connection
@@ -761,10 +874,10 @@ class WebSocketManager:
         """Monitor WebSocket connection health and detect stale connections."""
         while self._running:
             try:
-                await asyncio.sleep(CONNECTION_HEALTH_CHECK)
+                await asyncio.sleep(self._health_check_interval)
 
                 time_since_message = time.time() - self._last_message_time
-                if time_since_message > CONNECTION_HEALTH_CHECK:
+                if time_since_message > self._health_check_interval:
                     self._logger.warning(
                         f"No messages received for {time_since_message:.0f}s, "
                         "connection appears stale - triggering reconnect"
@@ -786,11 +899,16 @@ class WebSocketManager:
         """Periodically read state for reconciliation across all clients."""
         while self._running:
             try:
-                await asyncio.sleep(PERIODIC_READ_INTERVAL)
+                await asyncio.sleep(self._periodic_read_interval)
                 time_since_last = time.time() - self._last_periodic_read
-                if time_since_last >= PERIODIC_READ_INTERVAL:
+                if time_since_last >= self._periodic_read_interval:
                     await self._refresh_all_state()
                     self._last_periodic_read = time.time()
+                    try:
+                        logs = await self.getLastLogs(count=5)
+                        await self._notify_listeners(["event_logs"], logs)
+                    except Exception as e:
+                        self._logger.warning(f"Periodic log fetch error: {e}")
             except asyncio.CancelledError:
                 # Task is being cancelled during shutdown
                 self._logger.debug("Periodic read task cancelled due to shutdown")
@@ -1184,7 +1302,7 @@ class WebSocketManager:
         payload = message.get("PAYLOAD", {})
         data = self._unwrap_payload_data(payload)
 
-        if cmd == "CMD_USR_RES" or cmd == "CLEAR_RES":
+        if cmd in ("CMD_USR_RES", "CLEAR_RES", "WRITE_CFG_RES"):
             result = payload.get("RESULT") == "OK"
             await self._handle_command_response(message, success=result)
         elif cmd in ("READ_RES", "READ"):
@@ -1301,11 +1419,19 @@ class WebSocketManager:
 
         # Try fallback matching if exact ID doesn't match
         if not command_data:
+            # Try CMD_USR prefix first (covers CMD_USR_RES and CLEAR_RES)
             fallback_id, command_data = self._find_pending_by_fallback(
                 self._pending_commands, message, "CMD_USR"
             )
             if command_data:
                 message_id = fallback_id  # Use matched ID for logging and cleanup
+
+        if not command_data and cmd_type == "WRITE_CFG_RES":
+            fallback_id, command_data = self._find_pending_by_fallback(
+                self._pending_commands, message, "WRITE_CFG"
+            )
+            if command_data:
+                message_id = fallback_id
 
         if command_data:
             self._logger.debug(f"Resolving command {message_id}: {success}")
@@ -1408,6 +1534,14 @@ class WebSocketManager:
         message_id = str(message.get("ID"))
         self._logger.debug(f"REALTIME registration response received for ID {message_id}")
 
+        # The response carries the current value of every registered status type
+        # (and some firmwares push later changes the same way): don't drop it.
+        snapshot = self._unwrap_payload_data(message.get("PAYLOAD", {}))
+        if message.get("PAYLOAD_TYPE") == "REGISTER_ACK" and snapshot:
+            # Set first: listeners may read the cache while handling the snapshot
+            self._realtime_registered = True
+            await self._handle_data_update(snapshot)
+
         realtime_data = self._pending_realtime.get(message_id)
         fallback_used = False
 
@@ -1481,6 +1615,8 @@ class WebSocketManager:
             "STATUS_PANEL": ["panel"],
             "STATUS_TAMPERS": ["tampers"],
             "STATUS_FAULTS": ["faults"],
+            "STATUS_TEMPERATURES": ["thermostats"],
+            "STATUS_UPDATE": ["updates"],
         }
 
         for status_payload_type, listener_types in status_handlers.items():
@@ -1513,7 +1649,7 @@ class WebSocketManager:
             entity_id = str(new_entity.get("ID", ""))
             if entity_id:
                 if entity_id in existing_dict:
-                    existing_dict[entity_id].update(new_entity)
+                    existing_dict[entity_id] = _deep_merge(existing_dict[entity_id], new_entity)
                 else:
                     existing_dict[entity_id] = new_entity
                 updates_count += 1
@@ -1553,6 +1689,19 @@ class WebSocketManager:
             )
             # Defensive: wrap in list to maintain consistency
             status_entities = [status_entities] if status_entities else []
+
+        # STATUS_TAMPERS/STATUS_FAULTS are a single aggregate object (category
+        # name -> array of detail objects) with no "ID" field of their own,
+        # unlike STATUS_PANEL/STATUS_SYSTEM. The entity-ID merge below would
+        # treat that object as "without ID" and silently drop it, leaving the
+        # cache empty from the second update onward. Full-replace instead.
+        if status_payload_type in _IDLESS_SINGLETON_STATUS_TYPES:
+            self._readData[status_payload_type] = status_entities
+            self._logger.debug(
+                f"[WS] _update_cache: Replaced ID-less singleton {status_payload_type} "
+                f"with {len(status_entities)} entry(ies)"
+            )
+            return
 
         # Get existing cached entities for this status payload type from unified cache
         existing_entities = self._readData.get(status_payload_type, [])
@@ -1613,7 +1762,7 @@ class WebSocketManager:
         """
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return default
 
     async def process_command_queue(self):
@@ -1660,6 +1809,16 @@ class WebSocketManager:
         elif command_type == "BYP_ZONE":
             async with self._ws_lock:
                 await bypassZone(
+                    self._ws,
+                    self._loginId,
+                    self._pin,
+                    command_data,
+                    self._pending_commands,
+                    self._logger,
+                )
+        elif command_type == "WRITE_THERMO_CFG":
+            async with self._ws_lock:
+                await writeThermostatConfig(
                     self._ws,
                     self._loginId,
                     self._pin,
@@ -2244,8 +2403,9 @@ class WebSocketManager:
                 config_payload_type = sName
                 status_payload_type = f"STATUS_{sName}"
 
-            # Use cached data from periodic refresh (every 60s) - no redundant network calls
-            # Periodic refresh already populates _readData with all config payload types
+            # Use cached data - no redundant network calls. Refreshed periodically
+            # when polling is enabled; otherwise populated once at initial connect
+            # and kept current for status fields via realtime push updates.
             config_entities = self._readData.get(config_payload_type, [])
 
             # Get current status entities from unified cache (updated by both READ and REALTIME)
@@ -2293,7 +2453,7 @@ class WebSocketManager:
         """Get system/partition information.
 
         Returns:
-            List of system dictionaries with ID and ARM status.
+            List of system dictionaries with ID, ARM status, and TEMP data.
             Empty list if data unavailable.
         """
         try:
@@ -2305,10 +2465,106 @@ class WebSocketManager:
                 return []
 
             sysList = self._readData.get("STATUS_SYSTEM", [])
-            return [{"ID": sys.get("ID"), "ARM": sys.get("ARM", {})} for sys in sysList]
+            return [
+                {"ID": sys.get("ID"), "ARM": sys.get("ARM", {}), "TEMP": sys.get("TEMP", {})}
+                for sys in sysList
+            ]
         except Exception as e:
             self._logger.error(f"Error retrieving system info: {e}", exc_info=True)
             return []  # Graceful degradation
+
+    async def getThermostats(self):
+        """Get all chronothermostat zones with config and real-time status.
+
+        Merges three data sources:
+        - TEMPERATURES: user-configured zone names and sensor-to-thermostat links
+        - CFG_THERMOSTATS: thermostat configuration (mode, season, setpoints, schedules)
+        - STATUS_TEMPERATURES: real-time status (current temp, active model, target temp, output)
+
+        Returns:
+            List of dicts, one per active thermostat zone (ID_TH != "NA"):
+            {
+                "sensor_id": str,   # TEMPERATURES.ID (key for STATUS_TEMPERATURES)
+                "thermo_id": str,   # TEMPERATURES.ID_TH (key for CFG_THERMOSTATS)
+                "DES": str,         # Zone name
+                "TYP": str,         # Sensor type (e.g. DOMUS)
+                "cfg": dict,        # CFG_THERMOSTATS entry (may be {})
+                "status": dict,     # STATUS_TEMPERATURES entry (may be {})
+            }
+            Empty list if data is unavailable.
+        """
+        try:
+            await self.wait_for_initial_data(timeout=DATA_WAIT_TIMEOUT)
+            if not self._readData:
+                self._logger.warning(
+                    "Initial data not available for getThermostats, returning empty list"
+                )
+                return []
+
+            temp_sensors = self._readData.get("TEMPERATURES", [])
+            cfg_thermostats = self._readData.get("CFG_THERMOSTATS", [])
+            status_temps = self._readData.get("STATUS_TEMPERATURES", [])
+
+            cfg_by_id = {str(t.get("ID")): t for t in cfg_thermostats}
+            status_by_id = {str(s.get("ID")): s for s in status_temps}
+
+            result = []
+            for sensor in temp_sensors:
+                id_th = sensor.get("ID_TH", "NA")
+                if str(id_th) == "NA":
+                    continue
+                sensor_id = str(sensor.get("ID"))
+                thermo_id = str(id_th)
+                result.append(
+                    {
+                        "sensor_id": sensor_id,
+                        "thermo_id": thermo_id,
+                        "DES": sensor.get("DES") or f"Thermostat {sensor_id}",
+                        "TYP": sensor.get("TYP", ""),
+                        "cfg": cfg_by_id.get(thermo_id, {}),
+                        "status": status_by_id.get(sensor_id, {}),
+                    }
+                )
+            return result
+        except Exception as e:
+            self._logger.error(f"Error retrieving thermostats: {e}", exc_info=True)
+            return []
+
+    async def write_thermostat_config(self, thermo_id: str, changes: dict) -> bool:
+        """Update chronothermostat configuration on the panel.
+
+        Sends a WRITE_CFG command with the given partial config. Only the fields
+        present in *changes* are sent; the panel merges them with the stored config.
+
+        Args:
+            thermo_id: Thermostat ID (CFG_THERMOSTATS.ID / TEMPERATURES.ID_TH)
+            changes: Partial thermostat config dict, e.g.:
+                     {"ACT_MODE": "MAN"}
+                     {"ACT_MODE": "MAN", "WIN": {"TM": "21.0"}}
+                     {"ACT_MODE": "WEEKLY"}
+
+        Returns:
+            True if the panel acknowledged the change, False otherwise.
+        """
+        future = asyncio.Future()
+        cfg = {"ID": str(thermo_id), **changes}
+        command_data = {
+            "thermo_cfg": cfg,
+            "future": future,
+            "command_id": 0,
+            "command_type": "WRITE_THERMO_CFG",
+        }
+        await self._command_queue.put(command_data)
+        self._logger.debug(f"Thermostat config change queued: thermo_id={thermo_id}, {changes}")
+
+        try:
+            success = await asyncio.wait_for(future, timeout=COMMAND_TIMEOUT)
+            if not success:
+                self._logger.warning(f"Thermostat config write for ID {thermo_id} failed")
+            return success
+        except TimeoutError:
+            self._logger.warning(f"Timeout waiting for thermostat config write for ID {thermo_id}")
+            return False
 
     async def getSystemVersion(self):
         """Get panel system version and hardware information.

@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import EntityCategory
 
 from .const import BINARY_ZONE_CATS, DOMAIN
 from .helpers import KseniaEntity, build_unique_id, get_entity_name, is_hidden_or_siren
@@ -27,30 +28,50 @@ _DEVICE_CLASS_MAP = {
     "smoke": BinarySensorDeviceClass.SMOKE,
     "seism": BinarySensorDeviceClass.VIBRATION,
     "siren": BinarySensorDeviceClass.SOUND,
+    "thermo_output": BinarySensorDeviceClass.HEAT,
+    "flood": BinarySensorDeviceClass.MOISTURE,
+    "per": BinarySensorDeviceClass.MOVING,
 }
+
+
+def _hidden_output_sensor_type(switch: dict) -> str:
+    """Classify a hidden (CNV=H) output for binary_sensor purposes.
+
+    Hidden outputs are not directly controllable (see is_hidden_or_siren), but
+    they aren't all sirens: CAT=THERMO outputs are heating/cooling actuators
+    driven by a thermostat (e.g. an underfloor heating relay), and reporting
+    them as BinarySensorDeviceClass.SOUND is misleading. Everything else
+    hidden keeps the historical siren assumption.
+    """
+    if (switch.get("CAT") or "").upper() == "THERMO":
+        return "thermo_output"
+    return "siren"
 
 
 def _discover_sirens(
     switches, ws_manager, device_info, base_id, async_add_entities, discovered_ids
 ):
-    """Create siren binary sensor entities from newly discovered switches.
+    """Create binary sensor entities for hidden (siren/thermo output) switches.
 
     Returns the list of new entities added.
     """
     new_entities = []
     for switch in switches:
-        unique_id = f"siren_{switch.get('ID')}"
+        sensor_type = _hidden_output_sensor_type(switch)
+        unique_id = f"{sensor_type}_{switch.get('ID')}"
         if unique_id in discovered_ids:
             continue
         name = get_entity_name(switch, switch.get("ID"), "")
         if is_hidden_or_siren(switch, name):
             new_entities.append(
-                KseniaSirenBinarySensorEntity(ws_manager, switch, device_info, base_id)
+                KseniaSirenBinarySensorEntity(
+                    ws_manager, switch, device_info, base_id, sensor_type=sensor_type
+                )
             )
             discovered_ids.add(unique_id)
 
     if new_entities:
-        _LOGGER.info("Discovered %d siren binary sensor(s)", len(new_entities))
+        _LOGGER.info("Discovered %d hidden output binary sensor(s)", len(new_entities))
         async_add_entities(new_entities, update_before_add=True)
     return new_entities
 
@@ -62,9 +83,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     motion sensors (imov, emov), and sirens.
     """
     try:
-        ws_manager = hass.data[DOMAIN]["ws_manager"]
-        device_info = hass.data[DOMAIN].get("device_info")
-        base_id = hass.data[DOMAIN].get("mac") or ws_manager.ip
+        ws_manager = hass.data[DOMAIN][config_entry.entry_id]["ws_manager"]
+        device_info = hass.data[DOMAIN][config_entry.entry_id].get("device_info")
+        base_id = hass.data[DOMAIN][config_entry.entry_id].get("mac") or ws_manager.ip
         entities = []
 
         # Add zone-based binary sensors
@@ -100,6 +121,15 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
         ws_manager.register_listener("switches", _on_switches_update)
 
+        updates = ws_manager.get_cached_data("STATUS_UPDATE")
+        if (isinstance(updates, list) and updates) or any(
+            "UA" in device for device in _peripherals(ws_manager)
+        ):
+            firmware = (device_info or {}).get("sw_version")
+            async_add_entities(
+                [KseniaFirmwareUpdateBinarySensor(ws_manager, firmware, device_info, base_id)]
+            )
+
         total = len(entities) + len(discovered_ids)
         _LOGGER.info(
             "Binary sensor setup complete: %d zone + %d siren = %d total",
@@ -110,6 +140,22 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
     except Exception as e:
         _LOGGER.error("Error setting up binary sensors: %s", e, exc_info=True)
+
+
+def _peripherals(ws_manager) -> list:
+    """Bus devices (keypads, readers, sensors) that can report a firmware update."""
+    return [
+        device
+        for key in ("BUS_UIS", "BUS_HAS")
+        for device in list(ws_manager.get_cached_data(key) or [])
+    ]
+
+
+def _version_tuple(version) -> tuple | None:
+    try:
+        return tuple(int(part) for part in str(version).split("."))
+    except ValueError:
+        return None
 
 
 def _apply_zone_header_flags(data: dict, attributes: dict) -> None:
@@ -161,7 +207,7 @@ def _parse_is_on(sensor_type: str, data: dict) -> bool | None:
 
     Returns True (on/open/detected), False (off/closed/clear), or None (unknown).
     """
-    if sensor_type == "siren":
+    if sensor_type in ("siren", "thermo_output"):
         sta = data.get("STA", "OFF")
         return sta.upper() == "ON"
     sta = data.get("STA")
@@ -220,23 +266,25 @@ class KseniaZoneBinarySensorEntity(KseniaEntity, BinarySensorEntity):
             break
 
 
-# --- Siren Binary Sensor ---
+# --- Siren / hidden-output Binary Sensor ---
 class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
-    """Binary sensor entity for Ksenia Lares sirens."""
+    """Binary sensor entity for Ksenia Lares hidden outputs (sirens, thermostat-driven relays)."""
 
     _attr_has_entity_name = True
 
-    def __init__(self, ws_manager, sensor_data, device_info=None, base_id=None):
+    def __init__(
+        self, ws_manager, sensor_data, device_info=None, base_id=None, sensor_type="siren"
+    ):
         self.ws_manager = ws_manager
         self._id = sensor_data["ID"]
-        self._sensor_type = "siren"
+        self._sensor_type = sensor_type
         self._base_id = base_id or ws_manager.ip
         self._device_info = device_info
         self._raw_data = dict(sensor_data)
-        self._attr_device_class = _DEVICE_CLASS_MAP.get("siren")
-        self._is_on = _parse_is_on("siren", sensor_data)
+        self._attr_device_class = _DEVICE_CLASS_MAP.get(sensor_type)
+        self._is_on = _parse_is_on(sensor_type, sensor_data)
         label = get_entity_name(
-            sensor_data, sensor_data.get("ID"), f"Siren {sensor_data.get('ID')}"
+            sensor_data, sensor_data.get("ID"), f"Output {sensor_data.get('ID')}"
         )
         self._extra_attributes = {
             "ID": sensor_data.get("ID"),
@@ -249,8 +297,8 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
 
     @property
     def unique_id(self):
-        """Return unique ID for siren binary sensor."""
-        return build_unique_id(self._base_id, "siren", self._id)
+        """Return unique ID for this hidden-output binary sensor."""
+        return build_unique_id(self._base_id, self._sensor_type, self._id)
 
     @property
     def is_on(self) -> bool | None:
@@ -271,8 +319,8 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
         for data in data_list:
             if str(data.get("ID")) != str(self._id):
                 continue
-            _LOGGER.debug("[siren] Entity %s update: %s", self._id, data)
-            new_state = _parse_is_on("siren", data)
+            _LOGGER.debug("[%s] Entity %s update: %s", self._sensor_type, self._id, data)
+            new_state = _parse_is_on(self._sensor_type, data)
             if new_state is not None:
                 self._is_on = new_state
             self._extra_attributes = {
@@ -285,3 +333,63 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
             self._raw_data.update(data)
             self.async_write_ha_state()
             break
+
+
+# --- Firmware updates ---
+class KseniaFirmwareUpdateBinarySensor(KseniaEntity, BinarySensorEntity):
+    """On when the panel or one of its bus devices has a firmware update."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "firmware_update"
+    _attr_device_class = BinarySensorDeviceClass.UPDATE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, ws_manager, installed_version, device_info=None, base_id=None):
+        self.ws_manager = ws_manager
+        self._installed = installed_version
+        self._available_version = None
+        self._devices: list = []
+        self._base_id = base_id or ws_manager.ip
+        self._device_info = device_info
+
+    @property
+    def unique_id(self):
+        return build_unique_id(self._base_id, "firmware_update")
+
+    @property
+    def is_on(self) -> bool | None:
+        installed = _version_tuple(self._installed)
+        available = _version_tuple(self._available_version)
+        newer = None if installed is None or available is None else available > installed
+        if self._devices:
+            return True
+        return newer
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "installed_version": self._installed,
+            "available_version": self._available_version,
+            "devices_with_update": self._devices,
+        }
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.ws_manager.register_listener("updates", self._handle_update)
+        self._check_peripherals()
+        await self._handle_update(self.ws_manager.get_cached_data("STATUS_UPDATE"))
+
+    def _check_peripherals(self) -> None:
+        self._devices = [
+            get_entity_name(device, device.get("ID"))
+            for device in _peripherals(self.ws_manager)
+            if device.get("UA") == "T"
+        ]
+
+    async def _handle_update(self, data_list):
+        for data in data_list or []:
+            versions = data.get("AVAILABLE_VERS") or {}
+            if "PANEL" in versions:
+                self._available_version = versions["PANEL"]
+        self._check_peripherals()
+        self.async_write_ha_state()

@@ -9,7 +9,9 @@
           "pin": "Pin",
           "port": "Port",
           "ssl": "SSL",
-          "platforms": "Platforms to include"
+          "brand": "Device brand",
+          "platforms": "Platforms to include",
+          "login_type": "Login type"
         }
       },
       "reconfigure": {
@@ -20,7 +22,9 @@
           "pin": "Pin",
           "port": "Port",
           "ssl": "SSL",
-          "platforms": "Platforms to include"
+          "brand": "Device brand",
+          "platforms": "Platforms to include",
+          "login_type": "Login type"
         }
       }
     },
@@ -32,6 +36,27 @@
     "abort": {
       "already_configured": "Device is already configured",
       "reconfigure_successful": "Ksenia Lares configuration updated successfully"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ksenia Lares Options",
+        "description": "Choose which Partial-arm scenario the Arm Home action executes. Optionally select one for the Arm Night action too — Arm Night stays disabled until you pick one. You can also set the state-polling interval, or set it to 0 to disable polling and rely solely on realtime updates pushed by the panel.",
+        "data": {
+          "arm_home_scenario_id": "Arm Home scenario",
+          "arm_night_scenario_id": "Arm Night scenario (optional)",
+          "scan_interval": "Polling interval (seconds, 0 = disabled)",
+          "allow_bypass_arming": "Offer \"Arm custom bypass\": excludes open doors/windows, then arms"
+        }
+      }
+    },
+    "error": {
+      "scan_interval_too_low": "Scan interval must be 0 (disabled) or at least 10 seconds."
+    },
+    "abort": {
+      "not_connected": "Cannot load scenarios — integration is not currently connected to the panel.",
+      "no_partial_scenarios": "No Partial-arm (CAT=PARTIAL) scenario found on the panel — nothing to configure."
     }
   },
   "entity": {
@@ -68,6 +93,12 @@
       },
       "domus_light": {
         "name": "{name} Light"
+      },
+      "powerline_energy": {
+        "name": "{name} Energy"
+      },
+      "partition_arming_failed": {
+        "name": "{name} Arming Failed"
       },
       "partition_status": {
         "name": "{name}",
@@ -169,9 +200,27 @@
         }
       }
     },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "eco": "Eco",
+              "standard": "Standard",
+              "comfort": "Comfort"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "zone_bypass": {
         "name": "Bypass {zone_name}"
+      }
+    },
+    "binary_sensor": {
+      "firmware_update": {
+        "name": "Firmware update"
       }
     }
   },
@@ -199,6 +248,18 @@
     },
     "arm_home_failed": {
       "message": "Arm home command failed"
+    },
+    "arm_night_not_configured": {
+      "message": "Arm Night is not configured. Select a scenario for it in the integration's options."
+    },
+    "arm_night_failed": {
+      "message": "Arm night command failed"
+    },
+    "bypass_arming_disabled": {
+      "message": "Arm with bypass is not enabled in the integration options"
+    },
+    "arm_bypass_failed": {
+      "message": "Arm with bypass failed"
     }
   },
   "selector": {
@@ -210,7 +271,20 @@
         "switch": "Switch",
         "light": "Light",
         "cover": "Cover",
-        "button": "Button"
+        "button": "Button",
+        "climate": "Climate (Chronothermostat)"
+      }
+    },
+    "brand": {
+      "options": {
+        "ksenia": "Ksenia",
+        "bticino": "BTicino"
+      }
+    },
+    "login_type": {
+      "options": {
+        "user": "User",
+        "supervisor": "Supervisor"
       }
     }
   }

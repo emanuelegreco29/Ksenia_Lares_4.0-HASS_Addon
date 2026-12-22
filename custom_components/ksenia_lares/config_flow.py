@@ -2,34 +2,78 @@
 
 import ipaddress
 import logging
+from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant.const import CONF_SCAN_INTERVAL
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .const import (
+    CONF_ALLOW_BYPASS_ARMING,
+    CONF_ARM_HOME_SCENARIO_ID,
+    CONF_ARM_NIGHT_SCENARIO_ID,
+    CONF_BRAND,
     CONF_HOST,
+    CONF_LOGIN_TYPE,
     CONF_PIN,
     CONF_PLATFORMS,
     CONF_PORT,
     CONF_SSL,
+    DEFAULT_BRAND,
     DEFAULT_PLATFORMS,
     DEFAULT_PORT,
+    DEFAULT_SCAN_INTERVAL,
     DEFAULT_SSL,
     DOMAIN,
+    MIN_SCAN_INTERVAL,
+    DeviceBrand,
+    LoginType,
 )
 from .websocketmanager import AuthenticationError, WebSocketManager
 
 _LOGGER = logging.getLogger(__name__)
+
+_BRAND_OPTIONS = [brand.value for brand in DeviceBrand]
+_LOGIN_TYPE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=[login_type.value for login_type in LoginType],
+        mode=SelectSelectorMode.DROPDOWN,
+        translation_key="login_type",
+    )
+)
+
+
+def _schema(fields: dict) -> Any:
+    """Build a form schema.
+
+    Recent Home Assistant releases annotate form schemas with ``probatio`` types
+    while older ones use ``voluptuous``, so the result is left untyped.
+    """
+    return vol.Schema(fields)
+
 
 # Validation schema
 _CONFIG_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
         vol.Required(CONF_PIN): str,
+        vol.Required(CONF_LOGIN_TYPE, default=LoginType.USER.value): vol.In(
+            [login_type.value for login_type in LoginType]
+        ),
         vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
         vol.Required(CONF_SSL, default=DEFAULT_SSL): bool,
+        vol.Required(CONF_BRAND, default=DEFAULT_BRAND): vol.In(_BRAND_OPTIONS),
         vol.Required(CONF_PLATFORMS, default=DEFAULT_PLATFORMS): cv.multi_select(DEFAULT_PLATFORMS),
     }
 )
@@ -54,6 +98,8 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 user_input.get(CONF_PORT, DEFAULT_PORT),
                 _LOGGER,
                 max_retries=1,
+                brand=user_input.get(CONF_BRAND, DEFAULT_BRAND),
+                login_type=user_input.get(CONF_LOGIN_TYPE, LoginType.USER),
             )
             if user_input.get(CONF_SSL, DEFAULT_SSL):
                 await ws_manager.connectSecure()
@@ -93,6 +139,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_PIN,
                 default=user_input.get(CONF_PIN) if user_input else "",
             ): str,
+            vol.Required(
+                CONF_LOGIN_TYPE,
+                default=user_input.get(CONF_LOGIN_TYPE) if user_input else LoginType.USER.value,
+            ): _LOGIN_TYPE_SELECTOR,
             vol.Optional(
                 CONF_PORT,
                 default=user_input.get(CONF_PORT) if user_input else DEFAULT_PORT,
@@ -101,6 +151,16 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_SSL,
                 default=user_input.get(CONF_SSL) if user_input else DEFAULT_SSL,
             ): bool,
+            vol.Required(
+                CONF_BRAND,
+                default=user_input.get(CONF_BRAND) if user_input else DEFAULT_BRAND,
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=_BRAND_OPTIONS,
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="brand",
+                )
+            ),
             vol.Required(
                 CONF_PLATFORMS,
                 default=user_input.get(CONF_PLATFORMS) if user_input else DEFAULT_PLATFORMS,
@@ -116,7 +176,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(schema_data),
+            data_schema=_schema(schema_data),
             errors=errors,
             last_step=False,
         )
@@ -146,6 +206,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(
                 CONF_PIN, default=config_entry.data.get(CONF_PIN) or config_entry.data.get("Pin")
             ): str,
+            vol.Required(
+                CONF_LOGIN_TYPE,
+                default=config_entry.data.get(CONF_LOGIN_TYPE, LoginType.USER.value),
+            ): _LOGIN_TYPE_SELECTOR,
             vol.Optional(
                 CONF_PORT,
                 default=config_entry.data.get(CONF_PORT)
@@ -159,6 +223,16 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     else config_entry.data.get("SSL", DEFAULT_SSL)
                 ),
             ): bool,
+            vol.Required(
+                CONF_BRAND,
+                default=config_entry.data.get(CONF_BRAND, DEFAULT_BRAND),
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=_BRAND_OPTIONS,
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="brand",
+                )
+            ),
             vol.Required(
                 CONF_PLATFORMS,
                 default=config_entry.data.get(CONF_PLATFORMS)
@@ -175,7 +249,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(schema_data),
+            data_schema=_schema(schema_data),
             errors=errors,
         )
 
@@ -187,3 +261,98 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return True
         except ValueError:
             return False
+
+    @staticmethod
+    def async_get_options_flow(config_entry):  # noqa: ARG004
+        """Get the options flow for this handler."""
+        return KseniaOptionsFlowHandler()
+
+
+class KseniaOptionsFlowHandler(config_entries.OptionsFlow):
+    """Ksenia Lares options flow.
+
+    Lets the installer choose which CAT=PARTIAL scenario the Arm Home and
+    (optional) Arm Night actions execute, for panels that expose more than
+    one PARTIAL scenario (e.g. "Arm Home" and a custom "Arm Motion" scenario).
+    Also lets them configure (or disable) the periodic state-polling interval.
+    """
+
+    async def async_step_init(self, user_input=None):
+        """Manage integration options."""
+        errors = {}
+        if user_input is not None:
+            interval = user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+            if 0 < interval < MIN_SCAN_INTERVAL:
+                errors[CONF_SCAN_INTERVAL] = "scan_interval_too_low"
+            else:
+                return self.async_create_entry(title="", data=user_input)
+
+        entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
+        ws_manager = entry_data.get("ws_manager")
+        if ws_manager is None:
+            return self.async_abort(reason="not_connected")
+
+        scenarios = await ws_manager.getScenarios()
+        partial_scenarios = [s for s in scenarios if s.get("CAT", "").upper() == "PARTIAL"]
+        if not partial_scenarios:
+            return self.async_abort(reason="no_partial_scenarios")
+
+        # Matches _build_scenario_map's current last-CAT-wins behavior, so the
+        # preselected default reflects what Arm Home actually does today.
+        default_home_id = str(partial_scenarios[-1].get("ID"))
+
+        partial_options: list[SelectOptionDict] = [
+            SelectOptionDict(
+                value=str(scenario.get("ID")),
+                label=f"{scenario.get('DES', scenario.get('ID'))} (ID {scenario.get('ID')})",
+            )
+            for scenario in partial_scenarios
+        ]
+
+        schema: Any = vol.Schema(
+            {
+                vol.Optional(CONF_ARM_HOME_SCENARIO_ID): SelectSelector(
+                    SelectSelectorConfig(
+                        options=partial_options,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                # No default: Arm Night stays disabled until explicitly configured.
+                vol.Optional(CONF_ARM_NIGHT_SCENARIO_ID): SelectSelector(
+                    SelectSelectorConfig(
+                        options=partial_options,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                # 0 disables polling entirely; 1-9 rejected server-side (see errors above).
+                vol.Optional(CONF_SCAN_INTERVAL): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=3600,
+                        step=1,
+                        mode=NumberSelectorMode.BOX,
+                        unit_of_measurement="s",
+                    )
+                ),
+                vol.Optional(CONF_ALLOW_BYPASS_ARMING): BooleanSelector(),
+            }
+        )
+
+        suggested_values = {
+            CONF_ARM_HOME_SCENARIO_ID: self.config_entry.options.get(
+                CONF_ARM_HOME_SCENARIO_ID, default_home_id
+            ),
+            CONF_SCAN_INTERVAL: self.config_entry.options.get(
+                CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+            ),
+        }
+        suggested_values[CONF_ALLOW_BYPASS_ARMING] = self.config_entry.options.get(
+            CONF_ALLOW_BYPASS_ARMING, False
+        )
+        if CONF_ARM_NIGHT_SCENARIO_ID in self.config_entry.options:
+            suggested_values[CONF_ARM_NIGHT_SCENARIO_ID] = self.config_entry.options[
+                CONF_ARM_NIGHT_SCENARIO_ID
+            ]
+        schema = self.add_suggested_values_to_schema(schema, suggested_values)
+
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

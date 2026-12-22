@@ -11,11 +11,18 @@ CONF_PORT = "port"
 CONF_PIN = "pin"
 CONF_SSL = "ssl"
 CONF_PLATFORMS = "platforms"
+CONF_BRAND = "brand"
+CONF_ARM_HOME_SCENARIO_ID = "arm_home_scenario_id"
+CONF_ARM_NIGHT_SCENARIO_ID = "arm_night_scenario_id"
+CONF_LOGIN_TYPE = "login_type"
+CONF_ALLOW_BYPASS_ARMING = "allow_bypass_arming"
 
 # Defaults
 DEFAULT_PORT = 443
 DEFAULT_SSL = True
 SETUP_TIMEOUT = 60  # seconds; allow for device startup delays and initial data fetch retries
+DEFAULT_SCAN_INTERVAL = 60  # seconds; matches the integration's historical hardcoded behavior
+MIN_SCAN_INTERVAL = 10  # seconds; UI floor for non-zero values, 0 (disabled) is always allowed
 DEFAULT_PLATFORMS = [
     "light",
     "cover",
@@ -24,10 +31,30 @@ DEFAULT_PLATFORMS = [
     "binary_sensor",
     "button",
     "alarm_control_panel",
+    "climate",
 ]
 
 # Categories of zones that should be treated as binary sensors (shared by sensor.py and binary_sensor.py)
-BINARY_ZONE_CATS = {"DOOR", "WINDOW", "IMOV", "EMOV", "PMC", "SMOKE", "SEISM", "CMD", "GEN"}
+BINARY_ZONE_CATS = {
+    "DOOR",
+    "WINDOW",
+    "IMOV",
+    "EMOV",
+    "PMC",
+    "SMOKE",
+    "SEISM",
+    "CMD",
+    "GEN",
+    "FLOOD",
+    "PER",  # roller shutter pull-cord contact
+}
+
+# Event fired on the HA bus when an arming attempt fails
+EVENT_ARMING_FAILED = f"{DOMAIN}_arming_failed"
+
+# Zone categories treated as physical openings for arming-failure detection
+# (subset of BINARY_ZONE_CATS — excludes motion/smoke/command/generic zones)
+OPENING_ZONE_CATS = {"DOOR", "WINDOW", "PMC"}
 
 # Entity types
 ENTITY_TYPES = {
@@ -179,3 +206,28 @@ class ClearCommand(StrEnum):
     COMMUNICATIONS = "communications"
     ALARM_CYCLES = "cycles_or_memories"
     FAULTS_MEMORY = "faults_memory"
+
+
+class DeviceBrand(StrEnum):
+    """Device brand, used to select TLS settings for the WebSocket connection.
+
+    BTicino panels (e.g. 4200C) are Ksenia Lares boards with different firmware
+    that only accepts legacy ciphers (AES128-SHA) at a relaxed OpenSSL security
+    level; Ksenia-branded panels use the default TLS settings.
+    """
+
+    KSENIA = "ksenia"
+    BTICINO = "bticino"
+
+
+DEFAULT_BRAND = DeviceBrand.KSENIA
+
+
+class LoginType(StrEnum):
+    """How the integration authenticates against the panel."""
+
+    USER = "user"
+    SUPERVISOR = "supervisor"
+
+
+LOGIN_PAYLOAD_TYPES = {LoginType.USER: "USER", LoginType.SUPERVISOR: "IP_SUPERV"}
