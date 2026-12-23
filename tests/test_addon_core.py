@@ -323,14 +323,14 @@ async def test_scenario_execution_command_format():
 async def test_write_thermostat_config_wire_format():
     """WRITE_CFG for thermostats must use PAYLOAD_TYPE="CFG_ALL" and include PIN.
 
-    Regression test for the actual confirmed bug (per the Ksenia WebSocket SDK,
-    sdk.pdf): WRITE_CFG's PAYLOAD_TYPE must always be "CFG_ALL" - the config
+    Regression test for the actual confirmed bug (the panel's
+    contract): WRITE_CFG's PAYLOAD_TYPE must always be "CFG_ALL" - the config
     structure being written is identified by its key inside PAYLOAD (here
     "CFG_THERMOSTATS"), not by PAYLOAD_TYPE. This previously sent
-    PAYLOAD_TYPE="CFG_THERMOSTATS", a value never documented for this command,
+    PAYLOAD_TYPE="CFG_THERMOSTATS", a value the panel does not accept for this command,
     which is the most likely reason the panel never replied with a
     WRITE_CFG_RES and thermostat writes always timed out. PIN is included for
-    consistency with every other mutating command, though the SDK notes it
+    consistency with every other mutating command, though it
     isn't strictly required here for a USER-type login.
     """
     import json

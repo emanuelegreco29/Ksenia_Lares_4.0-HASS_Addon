@@ -954,16 +954,16 @@ async def writeThermostatConfig(websocket, login_id, pin, command_data, queue, l
     Sends a partial thermostat config update (mode change, setpoint, etc.)
     to the Ksenia Lares panel. Only the fields present in thermo_cfg are sent.
 
-    Per the Ksenia WebSocket SDK, WRITE_CFG's PAYLOAD_TYPE is *always*
+    The panel expects WRITE_CFG's PAYLOAD_TYPE to always be
     "CFG_ALL" regardless of which configuration structure(s) the payload
     actually carries - the structure itself is identified by its key inside
     PAYLOAD (here "CFG_THERMOSTATS"). This previously sent
-    PAYLOAD_TYPE="CFG_THERMOSTATS" instead, a value the SDK never documents
-    for this command; that protocol violation is the most likely explanation
+    PAYLOAD_TYPE="CFG_THERMOSTATS" instead, a value the panel does not
+    accept for this command; that protocol violation is the most likely explanation
     for the panel never sending a WRITE_CFG_RES and the write hanging until
     the client-side timeout.
 
-    The SDK also notes PIN is only mandatory for WRITE_CFG when logged in as
+    PIN is only mandatory for WRITE_CFG when logged in as
     ERGO-T/IP_SUPERV; a USER-type login (what this integration always uses)
     can omit it. It's still included here since sending it is harmless and
     keeps this call consistent with every other mutating command.

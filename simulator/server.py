@@ -2052,7 +2052,7 @@ async def handle_websocket_write_cfg(
 ) -> None:
     """Handle WRITE_CFG command.
 
-    Per the Ksenia SDK, WRITE_CFG's PAYLOAD_TYPE is always "CFG_ALL" - the
+    Like the panel, WRITE_CFG's PAYLOAD_TYPE is always "CFG_ALL" - the
     structure(s) being written are identified by their key(s) inside PAYLOAD
     (e.g. "CFG_THERMOSTATS"), not by PAYLOAD_TYPE. We validate that contract
     strictly (reject anything else with an explicit FAIL) rather than silently
@@ -2087,7 +2087,7 @@ async def handle_websocket_write_cfg_thermostats(
 ) -> None:
     """Handle WRITE_CFG carrying a CFG_THERMOSTATS structure: update mode/season/setpoints.
 
-    Per the SDK, PIN is only mandatory here for ERGO-T/IP_SUPERV logins; a
+    PIN is only mandatory here for ERGO-T/IP_SUPERV logins; a
     USER-type login (as the LOGIN command always establishes) may omit it.
     We accept it either way but don't reject a request that omits it, unlike
     CMD_USR/CLEAR/CMD_BYP_ZONE where PIN is always required.
@@ -2133,7 +2133,7 @@ async def handle_websocket_write_cfg_thermostats(
         cmd="WRITE_CFG_RES",
         msg_id=msg_id,
         payload_type="CFG_ALL",
-        # "WRITE_OK" per the SDK's WRITE_CFG_RES example (CMD_USR_RES uses
+        # "WRITE_OK" as in the panel's WRITE_CFG_RES (CMD_USR_RES uses
         # "CMD_PROCESSED" instead - different command family, different detail).
         payload={"RESULT": "OK", "RESULT_DETAIL": "WRITE_OK"},
     )

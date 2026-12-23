@@ -111,7 +111,7 @@ _SUPPORTED_HVAC_MODES = [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.AU
 
 MIN_TEMP = 5.0
 MAX_TEMP = 35.0
-TEMP_STEP = 0.1  # CFG_THERMOSTATS setpoints (T1/T2/T3/TM) accept 0.1°C resolution per SDK
+TEMP_STEP = 0.1  # CFG_THERMOSTATS setpoints (T1/T2/T3/TM) accept 0.1°C resolution
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
