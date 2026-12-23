@@ -205,3 +205,25 @@ async def test_output_command_round_trip_via_real_websocket_manager(simulator):
         assert light["STA"] == "on"
     finally:
         await manager.stop()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("user_pin", "accepted"), [("111111", True), (None, False)])
+async def test_supervisor_session_needs_a_user_pin_for_commands(simulator, user_pin, accepted):
+    """A real supervisor session against the simulator, which enforces the user PIN."""
+    from custom_components.ksenia_lares.websocketmanager import WebSocketManager
+
+    manager = WebSocketManager(
+        TEST_HOST,
+        "4DC65C",
+        TEST_PORT,
+        logging.getLogger("test"),
+        login_type="supervisor",
+        user_pin=user_pin,
+    )
+    await manager.connect()
+    try:
+        assert await manager.turnOnOutput(simulator.OUTPUT_LIGHT) is accepted
+    finally:
+        await manager.stop()

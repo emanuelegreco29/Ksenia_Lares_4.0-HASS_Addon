@@ -30,6 +30,7 @@ from .const import (
     CONF_PLATFORMS,
     CONF_PORT,
     CONF_SSL,
+    CONF_USER_PIN,
     DEFAULT_BRAND,
     DEFAULT_PLATFORMS,
     DEFAULT_PORT,
@@ -71,6 +72,7 @@ _CONFIG_SCHEMA = vol.Schema(
         vol.Required(CONF_LOGIN_TYPE, default=LoginType.USER.value): vol.In(
             [login_type.value for login_type in LoginType]
         ),
+        vol.Optional(CONF_USER_PIN): str,
         vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
         vol.Required(CONF_SSL, default=DEFAULT_SSL): bool,
         vol.Required(CONF_BRAND, default=DEFAULT_BRAND): vol.In(_BRAND_OPTIONS),
@@ -144,6 +146,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 default=user_input.get(CONF_LOGIN_TYPE) if user_input else LoginType.USER.value,
             ): _LOGIN_TYPE_SELECTOR,
             vol.Optional(
+                CONF_USER_PIN,
+                description={"suggested_value": (user_input or {}).get(CONF_USER_PIN)},
+            ): str,
+            vol.Optional(
                 CONF_PORT,
                 default=user_input.get(CONF_PORT) if user_input else DEFAULT_PORT,
             ): int,
@@ -210,6 +216,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_LOGIN_TYPE,
                 default=config_entry.data.get(CONF_LOGIN_TYPE, LoginType.USER.value),
             ): _LOGIN_TYPE_SELECTOR,
+            vol.Optional(
+                CONF_USER_PIN,
+                description={"suggested_value": config_entry.data.get(CONF_USER_PIN)},
+            ): str,
             vol.Optional(
                 CONF_PORT,
                 default=config_entry.data.get(CONF_PORT)

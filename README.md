@@ -50,7 +50,7 @@ When setting up the integration, you will be greeted with this setup page:
 When prompted, insert:
 - The local IP address of your Ksenia Control Panel
 - The user PIN to access the Ksenia Control Panel. I highly encourage you to use a user PIN, **without admin permissions** and (if you wish) without access to the home security system. Alternatively, you can create a **dedicated user** for HomeAssistant
-- Choose the login type: `user` (default) for a normal user PIN, or `supervisor` if your panel asks for the supervisor login
+- Choose the login type: `user` (default) for a normal user PIN, or `supervisor` if your panel asks for the supervisor login. A supervisor login (PIN = last 6 characters of the registered MAC address) also needs a **user PIN**, which the panel requires for commands and for the event log
 - Tick the "SSL" box if you want HomeAssistant to communicate using a **secure connection**. In case of network error, and only in that case, un-check the box
 - Check all the devices that you want to add to HomeAssistant (by default, the integration will scan for all compatible devices)
 

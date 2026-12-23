@@ -760,7 +760,16 @@ async def getSystemVersion(websocket, login_id, _LOGGER):
         return {}
 
 
-async def getLastLogs(websocket, login_id, items, _LOGGER, ws_lock=None, pending_log_requests=None):
+async def getLastLogs(
+    websocket,
+    login_id,
+    items,
+    _LOGGER,
+    ws_lock=None,
+    pending_log_requests=None,
+    pin=None,
+    reported_errors=None,
+):
     """Retrieve last N log entries from panel.
 
     Args:
@@ -770,6 +779,9 @@ async def getLastLogs(websocket, login_id, items, _LOGGER, ws_lock=None, pending
         _LOGGER: Logger instance
         ws_lock: Optional lock for send synchronization
         pending_log_requests: Optional dict to track pending requests (for listener routing)
+        pin: User PIN, required by the panel on supervisor sessions
+        reported_errors: Optional set remembering failures already logged, so a
+            persistent one is logged only once until a request succeeds
 
     Returns:
         List of log entry dictionaries, or empty list on error
@@ -783,6 +795,8 @@ async def getLastLogs(websocket, login_id, items, _LOGGER, ws_lock=None, pending
         "ID_LOG": "MAIN",
         "ITEMS_LOG": str(items),
     }
+    if pin:
+        payload["PIN"] = str(pin)
     json_cmd = _build_message("LOGS", "GET_LAST_LOGS", payload, msg_id=msg_id)
 
     try:
@@ -811,11 +825,20 @@ async def getLastLogs(websocket, login_id, items, _LOGGER, ws_lock=None, pending
             try:
                 response = await asyncio.wait_for(future, timeout=5)
 
-                if response.get("PAYLOAD", {}).get("RESULT") == "OK":
-                    return response.get("PAYLOAD", {}).get("LOGS", [])
+                result = response.get("PAYLOAD", {})
+                if result.get("RESULT") == "OK":
+                    if reported_errors is not None:
+                        reported_errors.clear()
+                    return result.get("LOGS", [])
+
+                detail = result.get("RESULT_DETAIL", "no detail")
+                if reported_errors is None or detail not in reported_errors:
+                    _LOGGER.error(f"LOGS request failed: {detail}")
                 else:
-                    _LOGGER.error("LOGS request failed")
-                    return []
+                    _LOGGER.debug(f"LOGS request failed: {detail}")
+                if reported_errors is not None:
+                    reported_errors.add(detail)
+                return []
             except TimeoutError:
                 # Clean up pending request to prevent "invalid state" if response arrives late
                 removed = pending_log_requests.pop(msg_id, None)
