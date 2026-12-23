@@ -147,6 +147,22 @@ class WebSocketManager:
                 )
         raise TimeoutError(f"Timeout waiting for scenario {scenario_id} response")
 
+    @property
+    def _is_supervisor(self) -> bool:
+        return LoginType(self._login_type) == LoginType.SUPERVISOR
+
+    @property
+    def _command_pin(self) -> str:
+        """PIN sent with commands.
+
+        A supervisor session must send a user's PIN. Without one the field is
+        left empty rather than sending the supervisor PIN, which the panel would
+        count as a wrong user PIN.
+        """
+        if self._is_supervisor:
+            return self._user_pin or ""
+        return self._pin
+
     async def executeScenario_with_login(self, scenario_id, pin=None):
         """Execute scenario with user-specific PIN using a temporary WebSocket connection.
 
@@ -311,6 +327,7 @@ class WebSocketManager:
         brand: str = DEFAULT_BRAND,
         periodic_read_interval=None,
         login_type: str = LoginType.USER,
+        user_pin: str | None = None,
     ):
         """Initialize WebSocket manager.
 
@@ -338,6 +355,9 @@ class WebSocketManager:
         self._logger = logger
         self._brand = brand
         self._login_type = login_type
+        self._user_pin = user_pin
+        self._log_errors: set[str] = set()
+        self._missing_user_pin_reported = False
 
         # WebSocket state
         self._ws = None
@@ -1801,7 +1821,7 @@ class WebSocketManager:
                 await clear_handlers[command_type](
                     self._ws,
                     self._loginId,
-                    self._pin,
+                    self._command_pin,
                     command_data,
                     self._pending_commands,
                     self._logger,
@@ -1811,7 +1831,7 @@ class WebSocketManager:
                 await bypassZone(
                     self._ws,
                     self._loginId,
-                    self._pin,
+                    self._command_pin,
                     command_data,
                     self._pending_commands,
                     self._logger,
@@ -1821,7 +1841,7 @@ class WebSocketManager:
                 await writeThermostatConfig(
                     self._ws,
                     self._loginId,
-                    self._pin,
+                    self._command_pin,
                     command_data,
                     self._pending_commands,
                     self._logger,
@@ -1838,7 +1858,7 @@ class WebSocketManager:
         """
         output_id = command_data["output_id"]
         command = command_data["command"]
-        pin = command_data.get("pin", self._pin)  # Extract PIN (dynamic or config)
+        pin = command_data.get("pin", self._command_pin)  # Extract PIN (dynamic or config)
         # Use user's login_id if provided, otherwise use config login_id
         login_id = command_data.get("login_id", self._loginId)
 
@@ -1899,7 +1919,7 @@ class WebSocketManager:
             "command": command.upper() if isinstance(command, str) else command,
             "future": future,
             "command_id": 0,
-            "pin": pin if pin else self._pin,  # Use provided PIN or config PIN
+            "pin": pin if pin else self._command_pin,  # Use provided PIN or config PIN
             "result_detail": None,
         }
         await self._command_queue.put(command_data)
@@ -2129,7 +2149,7 @@ class WebSocketManager:
             True if successful, False otherwise
         """
         try:
-            pin_to_use = pin if pin else self._pin
+            pin_to_use = pin if pin else self._command_pin
             success = await self.send_command(scenario_id, "SCENARIO", pin=pin_to_use)
             if not success:
                 self._logger.error(f"Failed to execute scenario {scenario_id}")
@@ -2201,6 +2221,13 @@ class WebSocketManager:
         Returns:
             List of log entry dictionaries, or empty list on error
         """
+        supervisor = self._is_supervisor
+        if supervisor and not self._user_pin:
+            if not self._missing_user_pin_reported:
+                self._logger.info("The event log needs a user PIN on supervisor logins")
+                self._missing_user_pin_reported = True
+            return []
+
         try:
             logs = await getLastLogs(
                 self._ws,
@@ -2209,6 +2236,8 @@ class WebSocketManager:
                 self._logger,
                 ws_lock=self._ws_lock,  # Let function lock only around send()
                 pending_log_requests=self._pending_log_requests,
+                pin=self._user_pin if supervisor else None,
+                reported_errors=self._log_errors,
             )
             return logs or []
         except Exception as e:

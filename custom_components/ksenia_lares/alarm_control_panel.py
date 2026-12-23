@@ -439,8 +439,8 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
     def supported_features(self) -> AlarmControlPanelEntityFeature:
         """Return supported features based on configured scenarios.
 
-        Dynamically adds ARM_AWAY and ARM_HOME based on available scenarios
-        with corresponding CAT (category) values. ARM_NIGHT is disabled by
+        ARM_HOME is always present; ARM_AWAY depends on a scenario with the
+        corresponding CAT (category) value. ARM_NIGHT is disabled by
         default — it only appears once the installer selects a CAT=PARTIAL
         scenario for it in the integration's options flow.
         """
@@ -449,8 +449,9 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
         if self._scenarios.get("ARM"):
             features |= AlarmControlPanelEntityFeature.ARM_AWAY
 
-        if self._scenarios.get("PARTIAL"):
-            features |= AlarmControlPanelEntityFeature.ARM_HOME
+        # Always offered: the panel can report a partial arm with no PARTIAL
+        # scenario, and HomeKit ignores states the entity does not advertise.
+        features = features | AlarmControlPanelEntityFeature.ARM_HOME
 
         if self._scenarios.get("NIGHT"):
             features |= AlarmControlPanelEntityFeature.ARM_NIGHT

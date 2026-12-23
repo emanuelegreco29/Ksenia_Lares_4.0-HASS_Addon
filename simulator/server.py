@@ -2211,6 +2211,12 @@ async def handle_websocket_logout(ws: WebSocket, msg_id: str) -> None:
 # ============================================================================
 
 
+def lacks_user_pin(ws: WebSocket, payload: Dict[str, Any]) -> bool:
+    """A supervisor session must send a user PIN, not its own, with these commands."""
+    supervisor_pin = getattr(ws.state, "supervisor_pin", None)
+    return supervisor_pin is not None and payload.get("PIN") in (None, "", supervisor_pin)
+
+
 @app.websocket("/KseniaWsock")
 async def websocket_endpoint(ws: WebSocket) -> None:
     """Handle WebSocket connection for Ksenia protocol."""
@@ -2260,7 +2266,18 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 
             # Route to appropriate handler
             if cmd == "LOGIN":
+                if payload_type == "IP_SUPERV":
+                    ws.state.supervisor_pin = payload.get("PIN")
                 await handle_websocket_login(ws, msg_id)
+            elif cmd in ("CMD_USR", "CLEAR", "LOGS") and lacks_user_pin(ws, payload):
+                await ws.send_text(
+                    build_message(
+                        cmd=f"{cmd}_RES",
+                        msg_id=msg_id,
+                        payload_type=payload_type,
+                        payload={"RESULT": "FAIL", "RESULT_DETAIL": "WRONG_PIN"},
+                    )
+                )
             elif cmd == "SYSTEM_VERSION":
                 await handle_websocket_system_version(ws, msg_id)
             elif cmd == "READ":

@@ -19,6 +19,7 @@ from .const import (
     CONF_PLATFORMS,
     CONF_PORT,
     CONF_SSL,
+    CONF_USER_PIN,
     DEFAULT_BRAND,
     DEFAULT_PLATFORMS,
     DEFAULT_SCAN_INTERVAL,
@@ -294,6 +295,7 @@ async def _setup_connection(hass, entry, ip, port, pin, use_ssl, brand) -> WebSo
         on_prolonged_connection_loss=_on_prolonged_connection_loss,
         brand=brand,
         login_type=entry.data.get(CONF_LOGIN_TYPE, LoginType.USER),
+        user_pin=entry.data.get(CONF_USER_PIN),
         periodic_read_interval=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
     )
     hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})["ws_manager"] = ws_manager

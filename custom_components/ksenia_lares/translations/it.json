@@ -11,7 +11,11 @@
           "ssl": "SSL",
           "brand": "Marca del dispositivo",
           "platforms": "Piattaforme da includere",
-          "login_type": "Tipo di accesso"
+          "login_type": "Tipo di accesso",
+          "user_pin": "PIN utente (solo login supervisore)"
+        },
+        "data_description": {
+          "user_pin": "Con il login supervisore serve anche un PIN utente, usato per i comandi e per il registro eventi."
         }
       },
       "reconfigure": {
@@ -24,7 +28,11 @@
           "ssl": "SSL",
           "brand": "Marca del dispositivo",
           "platforms": "Piattaforme da includere",
-          "login_type": "Tipo di accesso"
+          "login_type": "Tipo di accesso",
+          "user_pin": "PIN utente (solo login supervisore)"
+        },
+        "data_description": {
+          "user_pin": "Con il login supervisore serve anche un PIN utente, usato per i comandi e per il registro eventi."
         }
       }
     },

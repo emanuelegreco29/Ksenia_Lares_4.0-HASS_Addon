@@ -566,7 +566,9 @@ class KseniaPartitionArmingFailureSensor(KseniaEntity, SensorEntity):
             self._resolved = False
             self.async_write_ha_state()
             self._fire_failure_event(open_zones)
-        self._logs_primed = True
+        # An empty batch also means the request failed: it primes nothing
+        if logs:
+            self._logs_primed = True
 
     def _fire_failure_event(self, open_zones: list) -> None:
         """Announce the failed attempt on the event bus, for automations."""

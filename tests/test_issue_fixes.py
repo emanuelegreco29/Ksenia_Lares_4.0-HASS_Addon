@@ -334,3 +334,97 @@ async def test_open_zones_attribute_follows_zone_updates():
     await listeners["zones"]([{"ID": "1", "STA": "A"}])
 
     panel.async_write_ha_state.assert_called_once()
+
+
+# --- Supervisor sessions need a user PIN for commands and logs (#93) ---
+
+
+def _session(login_type="supervisor", user_pin="111111"):
+    return WebSocketManager(
+        "1.2.3.4", "4DC65C", 443, MagicMock(), login_type=login_type, user_pin=user_pin
+    )
+
+
+@pytest.mark.parametrize(
+    ("login_type", "user_pin", "expected"),
+    [("user", "111111", "4DC65C"), ("supervisor", "111111", "111111"), ("supervisor", None, "")],
+)
+async def test_commands_carry_the_pin_the_panel_expects(login_type, user_pin, expected):
+    """A supervisor PIN is never sent as a user PIN."""
+    manager = _session(login_type, user_pin)
+    manager._ws = AsyncMock()
+
+    for command in (
+        {"output_id": "1", "command": "ON"},
+        {"output_id": "1", "command": "SCENARIO"},
+    ):
+        manager._ws.send.reset_mock()
+        command = {**command, "future": asyncio.get_running_loop().create_future(), "command_id": 0}
+        await manager._dispatch_output_command(dict(command))
+        sent = json.loads(manager._ws.send.await_args.args[0])
+        assert sent["PAYLOAD"]["PIN"] == expected
+
+
+async def test_supervisor_without_user_pin_does_not_ask_for_the_event_log():
+    manager = _session(user_pin=None)
+    manager._ws = AsyncMock()
+
+    assert await manager.getLastLogs(5) == []
+    assert await manager.getLastLogs(5) == []
+
+    manager._ws.send.assert_not_awaited()
+    assert manager._logger.info.call_count == 1
+
+
+@pytest.mark.parametrize(("login_type", "expected"), [("user", None), ("supervisor", "111111")])
+async def test_event_log_request_pin_and_single_error(login_type, expected):
+    manager = _session(login_type)
+    sent = []
+
+    async def answer(raw):
+        message = json.loads(raw)
+        sent.append(message["PAYLOAD"])
+        manager._pending_log_requests[message["ID"]]["future"].set_result(
+            {"PAYLOAD": {"RESULT": "FAIL", "RESULT_DETAIL": "CMD_NOT_AVAILABLE"}}
+        )
+
+    manager._ws = AsyncMock()
+    manager._ws.send = answer
+
+    for _ in range(3):
+        assert await manager.getLastLogs(5) == []
+
+    assert sent[0].get("PIN") == expected
+    assert manager._logger.error.call_count == 1
+    assert "CMD_NOT_AVAILABLE" in manager._logger.error.call_args.args[0]
+
+
+def test_arm_home_is_offered_without_a_partial_scenario():
+    """HomeKit drops a partial arm state it was not told about (#93)."""
+    from homeassistant.components.alarm_control_panel.const import (
+        AlarmControlPanelEntityFeature as Feature,
+    )
+
+    assert _panel().supported_features & Feature.ARM_HOME
+
+
+async def test_failed_log_request_does_not_replay_old_failures():
+    from custom_components.ksenia_lares.sensor import KseniaPartitionArmingFailureSensor
+
+    manager = MagicMock()
+    manager.pending_arming_partition_ids.return_value = set()
+    manager.pop_pending_arming_snapshot.return_value = None
+    manager.getSensor = AsyncMock(return_value=[])
+    sensor = KseniaPartitionArmingFailureSensor(manager, {"ID": "1"})
+    sensor.async_write_ha_state = MagicMock()
+
+    await sensor._handle_logs_update([])  # the request failed
+    await sensor._handle_logs_update([{"ID": "7", "TYPE": "PARMF", "PRT": "1"}])
+
+    sensor.async_write_ha_state.assert_not_called()
+
+
+def test_config_flow_offers_the_user_pin():
+    from custom_components.ksenia_lares.config_flow import _CONFIG_SCHEMA
+
+    assert "user_pin" in [str(key) for key in _CONFIG_SCHEMA.schema]

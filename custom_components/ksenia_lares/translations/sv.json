@@ -11,7 +11,11 @@
           "ssl": "SSL",
           "brand": "Enhetsmärke",
           "platforms": "Plattformar att inkludera",
-          "login_type": "Inloggningstyp"
+          "login_type": "Inloggningstyp",
+          "user_pin": "Användar-PIN (endast supervisorinloggning)"
+        },
+        "data_description": {
+          "user_pin": "Vid inloggning som supervisor krävs även en användar-PIN för kommandon och händelseloggen."
         }
       },
       "reconfigure": {
@@ -24,7 +28,11 @@
           "ssl": "SSL",
           "brand": "Enhetsmärke",
           "platforms": "Plattformar att inkludera",
-          "login_type": "Inloggningstyp"
+          "login_type": "Inloggningstyp",
+          "user_pin": "Användar-PIN (endast supervisorinloggning)"
+        },
+        "data_description": {
+          "user_pin": "Vid inloggning som supervisor krävs även en användar-PIN för kommandon och händelseloggen."
         }
       }
     },

@@ -11,7 +11,11 @@
           "ssl": "SSL",
           "brand": "Device brand",
           "platforms": "Platforms to include",
-          "login_type": "Login type"
+          "login_type": "Login type",
+          "user_pin": "User PIN (supervisor login only)"
+        },
+        "data_description": {
+          "user_pin": "A supervisor login also needs a user PIN, used for commands and for the event log."
         }
       },
       "reconfigure": {
@@ -24,7 +28,11 @@
           "ssl": "SSL",
           "brand": "Device brand",
           "platforms": "Platforms to include",
-          "login_type": "Login type"
+          "login_type": "Login type",
+          "user_pin": "User PIN (supervisor login only)"
+        },
+        "data_description": {
+          "user_pin": "A supervisor login also needs a user PIN, used for commands and for the event log."
         }
       }
     },
