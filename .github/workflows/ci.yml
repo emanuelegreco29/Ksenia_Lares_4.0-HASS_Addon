@@ -1,0 +1,95 @@
+---
+name: CI
+# yamllint disable rule:truthy
+# yamllint disable rule:line-length
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: bash scripts/lint.sh
+
+  test:
+    name: Tests (${{ matrix.homeassistant }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest release allowed by hacs.json, and the newest one
+        homeassistant: ["homeassistant==2026.7.2", "homeassistant"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt "${{ matrix.homeassistant }}"
+      - run: python -m pytest tests/ --cov=custom_components/ksenia_lares --cov-report=term-missing
+
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  release:
+    name: Pre-release
+    needs: [lint, test, hassfest, hacs]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      discussions: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create a pre-release for a new manifest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(jq -r .version custom_components/ksenia_lares/manifest.json)"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists, nothing to do."
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --prerelease \
+            --generate-notes \
+            --target "$GITHUB_SHA" \
+            --discussion-category "Pre-Releases / Beta Releases"
