@@ -1,10 +1,10 @@
 # Linting and Code Quality
-black==26.10.1
-isort==7.0.0
-ruff==0.15.0
-bandit==1.9.3
+black==26.12.0
+isort==9.0.2
+ruff==0.17.8
+bandit==1.9.4
 radon==6.0.1
-pyright==1.1.411
+pyright==1.1.414
 yamllint==1.38.0
 
 # Github Actions linting
@@ -17,8 +17,8 @@ pytest-cov>=4.0.0
 pytest-mock>=3.10.0
 
 # Simulator
-fastapi==0.109.1
-uvicorn[standard]==0.27.0
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
 
 # Dependencies
 voluptuous>=0.13.0

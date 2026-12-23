@@ -460,8 +460,7 @@ class KseniaPartitionSensor(KseniaSensorEntity):
 class KseniaPartitionArmingFailureSensor(KseniaEntity, SensorEntity):
     """Diagnostic sensor tracking failed arming attempts and the open zones that caused them.
 
-    Ksenia's own arming-failure signal is the "PARMF" log event (documented in
-    the Ksenia Lares 4.0 SDK, not in the community protocol writeup).
+    Ksenia's own arming-failure signal is the "PARMF" log event.
     STATUS_PARTITIONS.ARM alone can't distinguish a real failure from a manual
     cancel during exit delay, so this entity correlates two already-existing
     realtime channels: "partitions" snapshots open door/window/contact zones

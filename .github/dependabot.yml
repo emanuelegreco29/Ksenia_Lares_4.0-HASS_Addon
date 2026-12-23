@@ -13,6 +13,14 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Keep the ">=" floors: CI also tests the oldest supported Home Assistant
+    versioning-strategy: increase-if-necessary
+    ignore:
+      # Versions dictated by Home Assistant itself
+      - dependency-name: homeassistant
+      - dependency-name: voluptuous
+      - dependency-name: websockets
+      - dependency-name: pyyaml
     groups:
       python:
         patterns: ["*"]

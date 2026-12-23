@@ -9,8 +9,7 @@ production (wscall.py + websocketmanager.py), not mocks.
 This is the harness requested to catch protocol-level regressions locally,
 in particular the "Timeout waiting for thermostat config write" bug: that
 bug was invisible to the mock-based unit tests because the mocks never
-modeled the real WRITE_CFG wire format at all. Per the Ksenia WebSocket SDK
-(sdk.pdf), WRITE_CFG's PAYLOAD_TYPE is *always* "CFG_ALL" - the client was
+modeled the real WRITE_CFG wire format at all. On the panel, WRITE_CFG's PAYLOAD_TYPE is *always* "CFG_ALL" - the client was
 sending PAYLOAD_TYPE="CFG_THERMOSTATS" instead, a value the panel doesn't
 recognize for this command, so it never replied and the write hung until
 the client-side timeout.
@@ -83,8 +82,8 @@ async def test_thermostat_write_round_trip_via_real_websocket_manager(simulator)
 
     Drives the real WebSocketManager.write_thermostat_config() -> wscall.
     writeThermostatConfig() code path against a real WebSocket connection.
-    Before the PAYLOAD_TYPE fix (was "CFG_THERMOSTATS", must be "CFG_ALL" per
-    the SDK), the simulator - modeling the panel's real routing - had no
+    Before the PAYLOAD_TYPE fix (was "CFG_THERMOSTATS", must be "CFG_ALL"),
+    the simulator - modeling the panel's real routing - had no
     handler matching that PAYLOAD_TYPE, so this hung for COMMAND_TIMEOUT
     seconds and returned False; with the fix it completes immediately.
     """
@@ -114,7 +113,7 @@ async def test_thermostat_write_round_trip_via_real_websocket_manager(simulator)
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_write_cfg_thermostats_uses_cfg_all_payload_type(simulator):
-    """WRITE_CFG must be sent with PAYLOAD_TYPE="CFG_ALL", per the SDK.
+    """WRITE_CFG must be sent with PAYLOAD_TYPE="CFG_ALL".
 
     Locks in the actual wire format so a future regression back to
     PAYLOAD_TYPE="CFG_THERMOSTATS" (the original, silently-ignored-by-the-
@@ -152,7 +151,7 @@ async def test_write_cfg_with_wrong_payload_type_is_rejected_not_silently_droppe
 
     We don't know for certain how the real panel treats a non-compliant
     PAYLOAD_TYPE on WRITE_CFG (the observed symptom was simply a timeout, with
-    no ack either way) - but the SDK is unambiguous that "CFG_ALL" is the only
+    no ack either way) - but "CFG_ALL" is the only
     correct value, so the simulator enforces that contract strictly and
     replies with an explicit FAIL. That turns this exact regression into an
     immediate assertion failure here instead of only surfacing as a 60s hang
