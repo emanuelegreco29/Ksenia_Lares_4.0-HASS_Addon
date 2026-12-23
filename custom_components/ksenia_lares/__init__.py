@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 
-from homeassistant.const import CONF_SCAN_INTERVAL
+from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -264,6 +264,14 @@ def _register_device(hass, entry, ip, use_ssl, port, system_info):
     )
 
 
+async def _stop_ws_manager(ws_manager) -> None:
+    """Release the panel session of a manager that is being discarded."""
+    try:
+        await ws_manager.stop()
+    except Exception as e:
+        _LOGGER.debug("Error stopping WebSocket manager: %s", e)
+
+
 def _cleanup_ws_manager(hass, entry_id) -> None:
     """Remove the ws_manager from hass.data if present."""
     entry_data = hass.data.get(DOMAIN, {}).get(entry_id)
@@ -314,9 +322,11 @@ async def _setup_connection(hass, entry, ip, port, pin, use_ssl, brand) -> WebSo
         _LOGGER.info("Initial data available, setup continuing")
         return ws_manager
     except asyncio.CancelledError:
+        await _stop_ws_manager(ws_manager)
         _cleanup_ws_manager(hass, entry.entry_id)
         raise
     except Exception as e:
+        await _stop_ws_manager(ws_manager)
         _cleanup_ws_manager(hass, entry.entry_id)
         error_msg = f"Failed to connect to Ksenia Lares at {ip}:{port}: {e}"
         _LOGGER.warning("%s - HA will retry with backoff", error_msg)
@@ -363,6 +373,14 @@ async def async_setup_entry(hass, entry):
             return False
 
         ws_manager = await _setup_connection(hass, entry, ip, port, pin, use_ssl, brand)
+
+        # Entries are not unloaded on shutdown: log out so the panel frees the slot
+        async def _release_on_shutdown(_event) -> None:
+            await _stop_ws_manager(ws_manager)
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _release_on_shutdown)
+        )
 
         system_info = await ws_manager.getSystemVersion()
         device_info = build_device_info(ip, port, use_ssl, system_info)

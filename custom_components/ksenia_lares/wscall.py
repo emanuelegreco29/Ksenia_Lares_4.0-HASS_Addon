@@ -128,25 +128,40 @@ def _get_next_cmd_id():
     return str(_cmd_id)
 
 
-async def ws_logout(websocket, login_id, _LOGGER):
-    """Logout from Ksenia panel session."""
+async def ws_logout(websocket, login_id, _LOGGER, login_type: str = LoginType.USER, timeout=5):
+    """Logout from Ksenia panel session.
+
+    The panel only has a few connection slots (a single one for the supervisor),
+    so every session has to be closed explicitly.
+
+    Args:
+        websocket: WebSocket connection object
+        login_id: Session ID returned by the login
+        _LOGGER: Logger instance
+        login_type: Login type the session was opened with
+        timeout: Seconds to wait for the panel's answer
+    """
     payload = {"ID_LOGIN": str(login_id)}
-    json_cmd = _build_message("LOGOUT", "USER", payload)
+    json_cmd = _build_message("LOGOUT", LOGIN_PAYLOAD_TYPES[LoginType(login_type)], payload)
     try:
         _LOGGER.debug(f"[{datetime.now()}] Sending LOGOUT request for session {login_id}")
         await websocket.send(json_cmd)
-        _LOGGER.debug(f"[{datetime.now()}] LOGOUT sent, waiting for response (5s timeout)")
-        json_resp = await asyncio.wait_for(websocket.recv(), timeout=5)
-        _LOGGER.debug(f"[{datetime.now()}] LOGOUT response received")
-        response = json.loads(json_resp)
+        deadline = time.monotonic() + timeout
+        while True:
+            json_resp = await asyncio.wait_for(
+                websocket.recv(), timeout=max(deadline - time.monotonic(), 0)
+            )
+            response = json.loads(json_resp)
+            # Skip the realtime broadcasts still in flight
+            if response.get("CMD") in (None, "LOGOUT", "LOGOUT_RES"):
+                break
         if response.get("PAYLOAD", {}).get("RESULT") == "OK":
             _LOGGER.info(f"Logout successful for session {login_id}")
             return True
-        else:
-            _LOGGER.error(f"Logout failed: {response}")
-            return False
+        _LOGGER.warning(f"Logout refused: {response}")
+        return False
     except Exception as e:
-        _LOGGER.error(f"Logout error: {e}")
+        _LOGGER.warning(f"Logout failed: {type(e).__name__}: {e}")
         return False
 
 

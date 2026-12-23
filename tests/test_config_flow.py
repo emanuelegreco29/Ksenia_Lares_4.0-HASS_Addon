@@ -233,6 +233,7 @@ async def test_async_step_reconfigure_success_updates_and_reloads():
     flow.hass.config_entries.async_get_entry = MagicMock(return_value=config_entry)
     flow.hass.config_entries.async_update_entry = MagicMock()
     flow.hass.config_entries.async_reload = AsyncMock()
+    flow.hass.config_entries.async_unload = AsyncMock()
     flow.context = {"entry_id": "e1"}
 
     mock_manager = MagicMock()

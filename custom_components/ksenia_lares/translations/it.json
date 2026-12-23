@@ -39,7 +39,9 @@
     "error": {
       "invalid_host": "Formato indirizzo IP non valido",
       "cannot_connect": "Impossibile connettersi al dispositivo. Controlla host, porta e impostazioni SSL",
-      "invalid_pin": "Codice PIN non valido"
+      "invalid_pin": "Codice PIN non valido",
+      "max_sessions": "La centrale non ha connessioni libere. Chiudi le altre applicazioni collegate, attendi un minuto e riprova",
+      "login_refused": "La centrale ha rifiutato l'accesso ({reason})"
     },
     "abort": {
       "already_configured": "Il dispositivo è già configurato",

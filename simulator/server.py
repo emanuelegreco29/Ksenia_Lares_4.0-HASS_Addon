@@ -241,6 +241,14 @@ class SimulatorState:
     def __init__(self) -> None:
         self.session_id: str = "12345"
         self.pin: str = "123456"
+        # The panel keeps a single connection for the supervisor
+        self.supervisor_session: Optional[WebSocket] = None
+        # Worst case of a real panel: the slot stays taken until an explicit LOGOUT
+        self.free_session_on_disconnect: bool = True
+        # PAYLOAD_TYPE of every LOGOUT received
+        self.logouts: List[str] = []
+        # When set, USER logins only accept these PINs
+        self.user_pins: Optional[set] = None
         self.lock = asyncio.Lock()
         self.connections: List[WebSocket] = []
         self.pending_broadcasts: List[Dict[str, Any]] = []  # Queue for broadcasts when no connections
@@ -2266,9 +2274,26 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 
             # Route to appropriate handler
             if cmd == "LOGIN":
+                refusal = None
                 if payload_type == "IP_SUPERV":
-                    ws.state.supervisor_pin = payload.get("PIN")
-                await handle_websocket_login(ws, msg_id)
+                    if state.supervisor_session not in (None, ws):
+                        refusal = "MAX_NUMBER_OF_LOGIN"
+                    else:
+                        state.supervisor_session = ws
+                        ws.state.supervisor_pin = payload.get("PIN")
+                elif state.user_pins is not None and payload.get("PIN") not in state.user_pins:
+                    refusal = "LOGIN_KO"
+                if refusal:
+                    await ws.send_text(
+                        build_message(
+                            cmd="LOGIN_RES",
+                            msg_id=msg_id,
+                            payload_type=payload_type,
+                            payload={"RESULT": "FAIL", "RESULT_DETAIL": refusal},
+                        )
+                    )
+                else:
+                    await handle_websocket_login(ws, msg_id)
             elif cmd in ("CMD_USR", "CLEAR", "LOGS") and lacks_user_pin(ws, payload):
                 await ws.send_text(
                     build_message(
@@ -2308,6 +2333,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             elif cmd == "CLEAR":
                 await handle_websocket_clear(ws, msg_id, payload_type)
             elif cmd == "LOGOUT":
+                state.logouts.append(payload_type)
+                if state.supervisor_session is ws:
+                    state.supervisor_session = None
                 await handle_websocket_logout(ws, msg_id)
                 break
             else:
@@ -2322,6 +2350,8 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        if state.free_session_on_disconnect and state.supervisor_session is ws:
+            state.supervisor_session = None
         if ws in state.connections:
             state.connections.remove(ws)
         # Clear pending broadcasts on disconnect

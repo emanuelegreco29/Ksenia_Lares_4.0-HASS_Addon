@@ -39,7 +39,9 @@
     "error": {
       "invalid_host": "Ogiltigt IP-adressformat",
       "cannot_connect": "Det gick inte att ansluta till enheten. Kontrollera värd, port och SSL-inställningar",
-      "invalid_pin": "Ogiltig PIN-kod"
+      "invalid_pin": "Ogiltig PIN-kod",
+      "max_sessions": "Centralen har ingen ledig anslutning. Stäng andra anslutna appar, vänta en minut och försök igen",
+      "login_refused": "Centralen nekade inloggningen ({reason})"
     },
     "abort": {
       "already_configured": "Enheten är redan konfigurerad",

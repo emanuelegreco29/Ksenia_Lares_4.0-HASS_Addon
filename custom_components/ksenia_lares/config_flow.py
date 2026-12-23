@@ -64,6 +64,8 @@ def _schema(fields: dict) -> Any:
     return vol.Schema(fields)
 
 
+_WRONG_PIN_REASONS = ("LOGIN_KO", "WRONG_PIN")
+
 # Validation schema
 _CONFIG_SCHEMA = vol.Schema(
     {
@@ -86,6 +88,9 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    # RESULT_DETAIL of the last refused login, shown in the form
+    _refusal_reason: str = ""
+
     async def _test_connection(self, user_input: dict) -> dict:
         """Attempt a test connection with user_input credentials.
 
@@ -107,10 +112,22 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await ws_manager.connectSecure()
             else:
                 await ws_manager.connect()
+            user_pin = user_input.get(CONF_USER_PIN)
+            if (
+                user_pin
+                and user_input.get(CONF_LOGIN_TYPE) == LoginType.SUPERVISOR
+                and await ws_manager.check_user_pin(user_pin) in _WRONG_PIN_REASONS
+            ):
+                return {CONF_USER_PIN: "invalid_pin"}
             return {}
         except AuthenticationError as e:
             _LOGGER.error(f"Authentication failed: {e}")
-            return {CONF_PIN: "invalid_pin"}
+            self._refusal_reason = e.reason or ""
+            if e.reason == "MAX_NUMBER_OF_LOGIN":
+                return {"base": "max_sessions"}
+            if e.reason is None or e.reason in _WRONG_PIN_REASONS:
+                return {CONF_PIN: "invalid_pin"}
+            return {"base": "login_refused"}
         except Exception as e:
             _LOGGER.error(f"Connection test failed: {e}")
             return {"base": "cannot_connect"}
@@ -184,6 +201,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=_schema(schema_data),
             errors=errors,
+            description_placeholders={"reason": self._refusal_reason},
             last_step=False,
         )
 
@@ -198,11 +216,15 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not self._validate_host(user_input.get(CONF_HOST)):
                 errors[CONF_HOST] = "invalid_host"
             else:
+                # The panel refuses a second supervisor session: release ours first
+                await self.hass.config_entries.async_unload(config_entry.entry_id)
                 errors = await self._test_connection(user_input)
                 if not errors:
                     self.hass.config_entries.async_update_entry(config_entry, data=user_input)
                     await self.hass.config_entries.async_reload(config_entry.entry_id)
                     return self.async_abort(reason="reconfigure_successful")
+                if not config_entry.disabled_by:
+                    await self.hass.config_entries.async_setup(config_entry.entry_id)
 
         # Prepare schema with current values (with fallback to old capitalized keys for backward compatibility)
         schema_data = {
@@ -261,6 +283,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=_schema(schema_data),
             errors=errors,
+            description_placeholders={"reason": self._refusal_reason},
         )
 
     @staticmethod

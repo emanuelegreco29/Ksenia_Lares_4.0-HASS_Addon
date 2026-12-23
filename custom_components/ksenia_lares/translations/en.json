@@ -39,7 +39,9 @@
     "error": {
       "invalid_host": "Invalid IP address format",
       "cannot_connect": "Failed to connect to device. Check host, port, and SSL settings",
-      "invalid_pin": "Invalid PIN code"
+      "invalid_pin": "Invalid PIN code",
+      "max_sessions": "The panel has no free connection slot. Close other apps connected to it, wait a minute and try again",
+      "login_refused": "The panel refused the login ({reason})"
     },
     "abort": {
       "already_configured": "Device is already configured",

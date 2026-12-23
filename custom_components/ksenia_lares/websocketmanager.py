@@ -41,15 +41,21 @@ from .wscall import (
 
 
 class AuthenticationError(Exception):
-    """Exception raised for authentication failures (wrong PIN, invalid credentials)."""
+    """Exception raised when the panel refuses a login.
 
-    pass
+    ``reason`` is the panel's RESULT_DETAIL, e.g. LOGIN_KO or MAX_NUMBER_OF_LOGIN.
+    """
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 # Connection constants
 MAX_RETRIES = 100
 INITIAL_RETRY_DELAY = 5
 MAX_RETRY_DELAY = 300  # 5 minutes max
+LOGOUT_TIMEOUT = 2  # seconds, unloading must stay quick
 COMMAND_TIMEOUT = 5  # Timeout for command execution (seconds)
 DATA_WAIT_TIMEOUT = 10
 RECV_TIMEOUT = 3
@@ -767,7 +773,8 @@ class WebSocketManager:
                     self._ws = None
                     # Raise AuthenticationError (not ConnectionError) so it won't be retried
                     raise AuthenticationError(
-                        f"Authentication failed: {login_error_detail or 'Invalid PIN'}"
+                        f"Authentication failed: {login_error_detail or 'Invalid PIN'}",
+                        reason=login_error_detail,
                     )
 
                 self._logger.info(
@@ -799,7 +806,7 @@ class WebSocketManager:
                     await self._fetch_initial_data()
                 except Exception as e:
                     self._logger.error(f"Failed to fetch initial data: {type(e).__name__}: {e}")
-                    await self._ws.close()
+                    await self._release_session()
                     raise ConnectionError(f"Initial data fetch failed: {e}") from e
 
                 # Start remaining background tasks
@@ -826,6 +833,7 @@ class WebSocketManager:
                 self._connection_state = ConnectionState.ERROR
                 raise
             except websockets.exceptions.WebSocketException as e:
+                await self._release_session()
                 self._connection_state = ConnectionState.ERROR
                 self._logger.error(
                     f"WebSocket connection failed: {e.__class__.__name__}. "
@@ -834,6 +842,7 @@ class WebSocketManager:
                 await self._apply_backoff_with_jitter()
                 self._retries += 1
             except (ConnectionError, OSError) as e:
+                await self._release_session()
                 self._connection_state = ConnectionState.ERROR
                 self._logger.error(
                     f"Network error: {e}. Retrying in {self._retry_delay}s (attempt {self._retries + 1}/{self._max_retries})"
@@ -841,6 +850,7 @@ class WebSocketManager:
                 await self._apply_backoff_with_jitter()
                 self._retries += 1
             except Exception as e:
+                await self._release_session()
                 self._connection_state = ConnectionState.ERROR
                 self._logger.error(f"Unexpected error during connection: {e}", exc_info=True)
                 await self._apply_backoff_with_jitter()
@@ -1201,8 +1211,8 @@ class WebSocketManager:
                 await self.connectSecure()
             else:
                 await self.connect()
-        except ConnectionError as e:
-            # Connection failed after all retries - log but don't crash listener task
+        except (ConnectionError, AuthenticationError) as e:
+            # Connection failed after all retries, or the panel refused the login - log but don't crash listener task
             # The connection monitor or Home Assistant will attempt setup again
             self._connection_state = ConnectionState.ERROR
             await self._notify_connection_state_change()
@@ -2020,12 +2030,44 @@ class WebSocketManager:
         for callbacks in self.listeners.values():
             callbacks.clear()
 
-        # Close WebSocket connection
-        if self._ws:
-            try:
-                await self._ws.close()
-            except Exception as e:
-                self._logger.debug(f"Error closing WebSocket: {e}")
+        await self._release_session()
+
+    async def _release_session(self):
+        """Log out and close the main connection, freeing its slot on the panel."""
+        await self._cancel_background_tasks()
+        if not self._ws:
+            return
+        try:
+            if self._loginId and self._loginId > 0 and not self._is_ws_closed():
+                await ws_logout(
+                    self._ws,
+                    self._loginId,
+                    self._logger,
+                    self._login_type,
+                    timeout=LOGOUT_TIMEOUT,
+                )
+            self._loginId = None
+            await self._ws.close()
+        except Exception as e:
+            self._logger.debug(f"Error closing WebSocket: {e}")
+
+    async def check_user_pin(self, pin) -> str | None:
+        """Try a user PIN on a temporary connection.
+
+        Returns the panel's refusal reason, or None when the PIN was accepted or
+        could not be checked.
+        """
+        temp_ws = None
+        login_id = None
+        try:
+            temp_ws = await self._open_temp_connection()
+            login_id, reason = await ws_login(temp_ws, pin, self._logger)
+            return reason
+        except Exception as e:
+            self._logger.debug(f"Could not check the user PIN: {e}")
+            return None
+        finally:
+            await self._cleanup_temp_connection(temp_ws, login_id)
 
     async def turnOnOutput(self, output_id, brightness=None):
         """Turn on output (light/switch) with optional brightness.
