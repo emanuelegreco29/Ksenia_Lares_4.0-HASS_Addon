@@ -1,28 +1,28 @@
 # Linting and Code Quality
-black==26.10.1
-isort==7.0.0
-ruff==0.15.0
-bandit==1.9.3
+black==26.12.0
+isort==9.0.2
+ruff==0.17.8
+bandit==1.9.4
 radon==6.0.1
-pyright==1.1.411
+pyright==1.1.414
 yamllint==1.38.0
 
 # Github Actions linting
-actionlint-py>=1.7.11.24
+actionlint-py>=1.7.12.25
 
 # Testing
-pytest>=7.0.0
-pytest-asyncio>=0.21.0
-pytest-cov>=4.0.0
-pytest-mock>=3.10.0
+pytest>=9.2.0
+pytest-asyncio>=1.5.0
+pytest-cov>=7.1.0
+pytest-mock>=3.17.0
 
 # Simulator
-fastapi==0.109.1
-uvicorn[standard]==0.27.0
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
 
 # Dependencies
-voluptuous>=0.13.0
-websockets>=13.0
-pyyaml>=6.0
-homeassistant>=2026.7.2
+voluptuous>=0.16.0
+websockets>=17.4
+pyyaml>=6.0.5
+homeassistant>=2026.12.3
 
