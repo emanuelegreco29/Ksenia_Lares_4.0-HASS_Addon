@@ -34,12 +34,23 @@
         "data_description": {
           "user_pin": "Vid inloggning som supervisor krävs även en användar-PIN för kommandon och händelseloggen."
         }
+      },
+      "confirm_no_user_pin": {
+        "title": "Ingen användar-PIN",
+        "description": "Utan användar-PIN ser du centralens status, men kommandon och händelseloggen fungerar inte.\n\nSkicka för att spara ändå, eller stäng fönstret och börja om för att lägga till en."
+      },
+      "confirm_unverified_user_pin": {
+        "title": "Användar-PIN inte verifierad",
+        "description": "Centralen tillät inte att användar-PIN kontrollerades ({reason}). Om den är fel fungerar inte kommandon och händelseloggen.\n\nSkicka för att spara ändå, eller stäng fönstret och försök senare."
       }
     },
     "error": {
       "invalid_host": "Ogiltigt IP-adressformat",
       "cannot_connect": "Det gick inte att ansluta till enheten. Kontrollera värd, port och SSL-inställningar",
       "invalid_pin": "Ogiltig PIN-kod",
+      "invalid_pin_user": "Centralen nekade PIN-koden för en användarinloggning. Om det är övervakarens PIN, välj inloggningstyp Övervakare",
+      "invalid_pin_supervisor": "Centralen nekade PIN-koden för en övervakarinloggning. Använd PIN-koden för övervakaren som är registrerad i centralen, eller välj inloggningstyp Användare",
+      "user_pin_unused": "Används bara med övervakarinloggning: töm fältet eller välj inloggningstyp Övervakare",
       "max_sessions": "Centralen har ingen ledig anslutning. Stäng andra anslutna appar, vänta en minut och försök igen",
       "login_refused": "Centralen nekade inloggningen ({reason})"
     },

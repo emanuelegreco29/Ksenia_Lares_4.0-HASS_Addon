@@ -177,8 +177,8 @@ async def test_busy_panel_is_not_reported_as_a_wrong_pin(panel):
 @pytest.mark.parametrize(
     ("reason", "errors"),
     [
-        ("LOGIN_KO", {"pin": "invalid_pin"}),
-        ("WRONG_PIN", {"pin": "invalid_pin"}),
+        ("LOGIN_KO", {"pin": "invalid_pin_supervisor"}),
+        ("WRONG_PIN", {"pin": "invalid_pin_supervisor"}),
         ("MAX_NUMBER_OF_LOGIN", {"base": "max_sessions"}),
         ("PIN_DISABLED", {"base": "login_refused"}),
     ],

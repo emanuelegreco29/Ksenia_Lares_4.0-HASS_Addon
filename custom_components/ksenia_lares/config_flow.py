@@ -90,6 +90,10 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     # RESULT_DETAIL of the last refused login, shown in the form
     _refusal_reason: str = ""
+    # Confirmation step to show before saving settings that only partly work
+    _warning: str | None = None
+    _pending_data: dict
+    _pending_entry: config_entries.ConfigEntry | None = None
 
     async def _test_connection(self, user_input: dict) -> dict:
         """Attempt a test connection with user_input credentials.
@@ -98,6 +102,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         an empty dict on success.
         """
         ws_manager = None
+        self._warning = None
         try:
             ws_manager = WebSocketManager(
                 user_input[CONF_HOST],
@@ -112,13 +117,15 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await ws_manager.connectSecure()
             else:
                 await ws_manager.connect()
-            user_pin = user_input.get(CONF_USER_PIN)
-            if (
-                user_pin
-                and user_input.get(CONF_LOGIN_TYPE) == LoginType.SUPERVISOR
-                and await ws_manager.check_user_pin(user_pin) in _WRONG_PIN_REASONS
-            ):
-                return {CONF_USER_PIN: "invalid_pin"}
+            if user_input.get(CONF_LOGIN_TYPE) == LoginType.SUPERVISOR:
+                user_pin = user_input.get(CONF_USER_PIN)
+                if not user_pin:
+                    self._warning = "confirm_no_user_pin"
+                elif reason := await ws_manager.check_user_pin(user_pin):
+                    if reason in _WRONG_PIN_REASONS:
+                        return {CONF_USER_PIN: "invalid_pin"}
+                    self._refusal_reason = reason
+                    self._warning = "confirm_unverified_user_pin"
             return {}
         except AuthenticationError as e:
             _LOGGER.error(f"Authentication failed: {e}")
@@ -126,7 +133,9 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if e.reason == "MAX_NUMBER_OF_LOGIN":
                 return {"base": "max_sessions"}
             if e.reason is None or e.reason in _WRONG_PIN_REASONS:
-                return {CONF_PIN: "invalid_pin"}
+                # Name the login type: the panel refuses a PIN sent with the wrong one
+                login_type = LoginType(user_input.get(CONF_LOGIN_TYPE, LoginType.USER))
+                return {CONF_PIN: f"invalid_pin_{login_type.value}"}
             return {"base": "login_refused"}
         except Exception as e:
             _LOGGER.error(f"Connection test failed: {e}")
@@ -135,18 +144,54 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if ws_manager:
                 await ws_manager.stop()
 
+    def _input_errors(self, user_input: dict) -> dict:
+        """Errors that can be found without contacting the panel."""
+        if not self._validate_host(user_input.get(CONF_HOST)):
+            return {CONF_HOST: "invalid_host"}
+        if (
+            user_input.get(CONF_USER_PIN)
+            and user_input.get(CONF_LOGIN_TYPE, LoginType.USER) != LoginType.SUPERVISOR
+        ):
+            return {CONF_USER_PIN: "user_pin_unused"}
+        return {}
+
+    async def _save(self, data: dict, entry: config_entries.ConfigEntry | None):
+        """Create the entry, or update and reload the one being reconfigured."""
+        if entry is None:
+            return self.async_create_entry(title=f"Ksenia @ {data[CONF_HOST]}", data=data)
+        self.hass.config_entries.async_update_entry(entry, data=data)
+        await self.hass.config_entries.async_reload(entry.entry_id)
+        return self.async_abort(reason="reconfigure_successful")
+
+    async def _confirm(self, step_id: str, user_input):
+        """Show a warning and save the pending settings once it is accepted."""
+        if user_input is not None:
+            return await self._save(self._pending_data, self._pending_entry)
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=_schema({}),
+            description_placeholders={"reason": self._refusal_reason},
+        )
+
+    async def async_step_confirm_no_user_pin(self, user_input=None):
+        """Supervisor login saved without a user PIN."""
+        return await self._confirm("confirm_no_user_pin", user_input)
+
+    async def async_step_confirm_unverified_user_pin(self, user_input=None):
+        """The panel did not let the user PIN be checked."""
+        return await self._confirm("confirm_unverified_user_pin", user_input)
+
     async def async_step_user(self, user_input=None):
         """Handle initial configuration by user."""
         errors = {}
 
         if user_input is not None:
-            if not self._validate_host(user_input.get(CONF_HOST)):
-                errors[CONF_HOST] = "invalid_host"
-            else:
-                errors = await self._test_connection(user_input)
-                if not errors:
-                    title = f"Ksenia @ {user_input[CONF_HOST]}"
-                    return self.async_create_entry(title=title, data=user_input)
+            errors = self._input_errors(user_input) or await self._test_connection(user_input)
+            if not errors:
+                if self._warning:
+                    self._pending_data, self._pending_entry = user_input, None
+                    return await self._confirm(self._warning, None)
+                return await self._save(user_input, None)
 
         # Preserve user input in form fields on error
         schema_data = {
@@ -213,51 +258,50 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
-            if not self._validate_host(user_input.get(CONF_HOST)):
-                errors[CONF_HOST] = "invalid_host"
-            else:
+            errors = self._input_errors(user_input)
+            if not errors:
                 # The panel refuses a second supervisor session: release ours first
                 await self.hass.config_entries.async_unload(config_entry.entry_id)
                 errors = await self._test_connection(user_input)
-                if not errors:
-                    self.hass.config_entries.async_update_entry(config_entry, data=user_input)
-                    await self.hass.config_entries.async_reload(config_entry.entry_id)
-                    return self.async_abort(reason="reconfigure_successful")
+                if not errors and not self._warning:
+                    return await self._save(user_input, config_entry)
+                # Keep the integration running while the form is open
                 if not config_entry.disabled_by:
                     await self.hass.config_entries.async_setup(config_entry.entry_id)
+                if not errors and self._warning:
+                    self._pending_data, self._pending_entry = user_input, config_entry
+                    return await self._confirm(self._warning, None)
+
+        # After an error keep what was submitted, otherwise show the stored settings
+        values = user_input if user_input is not None else config_entry.data
 
         # Prepare schema with current values (with fallback to old capitalized keys for backward compatibility)
         schema_data = {
-            vol.Required(
-                CONF_HOST, default=config_entry.data.get(CONF_HOST) or config_entry.data.get("Host")
-            ): str,
-            vol.Required(
-                CONF_PIN, default=config_entry.data.get(CONF_PIN) or config_entry.data.get("Pin")
-            ): str,
+            vol.Required(CONF_HOST, default=values.get(CONF_HOST) or values.get("Host")): str,
+            vol.Required(CONF_PIN, default=values.get(CONF_PIN) or values.get("Pin")): str,
             vol.Required(
                 CONF_LOGIN_TYPE,
-                default=config_entry.data.get(CONF_LOGIN_TYPE, LoginType.USER.value),
+                default=values.get(CONF_LOGIN_TYPE, LoginType.USER.value),
             ): _LOGIN_TYPE_SELECTOR,
             vol.Optional(
                 CONF_USER_PIN,
-                description={"suggested_value": config_entry.data.get(CONF_USER_PIN)},
+                description={"suggested_value": values.get(CONF_USER_PIN)},
             ): str,
             vol.Optional(
                 CONF_PORT,
-                default=config_entry.data.get(CONF_PORT)
-                or config_entry.data.get("Port", DEFAULT_PORT),
+                default=values.get(CONF_PORT) or values.get("Port", DEFAULT_PORT),
             ): int,
             vol.Required(
                 CONF_SSL,
                 default=(
-                    config_entry.data.get(CONF_SSL)
-                    if config_entry.data.get(CONF_SSL) is not None
-                    else config_entry.data.get("SSL", DEFAULT_SSL)
+                    values.get(CONF_SSL)
+                    if values.get(CONF_SSL) is not None
+                    else values.get("SSL", DEFAULT_SSL)
                 ),
             ): bool,
             vol.Required(
                 CONF_BRAND,
-                default=config_entry.data.get(CONF_BRAND, DEFAULT_BRAND),
+                default=values.get(CONF_BRAND, DEFAULT_BRAND),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=_BRAND_OPTIONS,
@@ -267,8 +311,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
             vol.Required(
                 CONF_PLATFORMS,
-                default=config_entry.data.get(CONF_PLATFORMS)
-                or config_entry.data.get("Platforms", DEFAULT_PLATFORMS),
+                default=values.get(CONF_PLATFORMS) or values.get("Platforms", DEFAULT_PLATFORMS),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=DEFAULT_PLATFORMS,

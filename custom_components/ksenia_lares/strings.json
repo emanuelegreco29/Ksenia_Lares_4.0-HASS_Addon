@@ -34,12 +34,23 @@
         "data_description": {
           "user_pin": "A supervisor login also needs a user PIN, used for commands and for the event log."
         }
+      },
+      "confirm_no_user_pin": {
+        "title": "No user PIN",
+        "description": "Without a user PIN you can see the panel status, but commands and the event log will not work.\n\nSubmit to save anyway, or close this window and start again to add one."
+      },
+      "confirm_unverified_user_pin": {
+        "title": "User PIN not verified",
+        "description": "The panel did not let the user PIN be checked ({reason}). If it is wrong, commands and the event log will not work.\n\nSubmit to save anyway, or close this window and try again later."
       }
     },
     "error": {
       "invalid_host": "Invalid IP address format",
       "cannot_connect": "Failed to connect to device. Check host, port, and SSL settings",
       "invalid_pin": "Invalid PIN code",
+      "invalid_pin_user": "The panel refused this PIN for a User login. If it is the supervisor PIN, set Login type to Supervisor",
+      "invalid_pin_supervisor": "The panel refused this PIN for a Supervisor login. Use the PIN of the supervisor registered on the panel, or set Login type to User",
+      "user_pin_unused": "Only used with a supervisor login: clear this field or set Login type to Supervisor",
       "max_sessions": "The panel has no free connection slot. Close other apps connected to it, wait a minute and try again",
       "login_refused": "The panel refused the login ({reason})"
     },

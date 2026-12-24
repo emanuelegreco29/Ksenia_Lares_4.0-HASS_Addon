@@ -98,7 +98,7 @@ async def test_test_connection_auth_failure_returns_invalid_pin_error():
     ):
         errors = await flow._test_connection(_user_input())
 
-    assert errors == {CONF_PIN: "invalid_pin"}
+    assert errors == {CONF_PIN: "invalid_pin_user"}
 
 
 @pytest.mark.asyncio

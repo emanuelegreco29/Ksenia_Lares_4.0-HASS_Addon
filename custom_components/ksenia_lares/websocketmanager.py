@@ -2054,18 +2054,18 @@ class WebSocketManager:
     async def check_user_pin(self, pin) -> str | None:
         """Try a user PIN on a temporary connection.
 
-        Returns the panel's refusal reason, or None when the PIN was accepted or
-        could not be checked.
+        Returns None only when the panel accepted the PIN, otherwise the refusal
+        reason, or NO_ANSWER when it could not be checked.
         """
         temp_ws = None
         login_id = None
         try:
             temp_ws = await self._open_temp_connection()
             login_id, reason = await ws_login(temp_ws, pin, self._logger)
-            return reason
+            return None if login_id > 0 else reason or "UNKNOWN"
         except Exception as e:
             self._logger.debug(f"Could not check the user PIN: {e}")
-            return None
+            return "NO_ANSWER"
         finally:
             await self._cleanup_temp_connection(temp_ws, login_id)
 

@@ -34,12 +34,23 @@
         "data_description": {
           "user_pin": "Con il login supervisore serve anche un PIN utente, usato per i comandi e per il registro eventi."
         }
+      },
+      "confirm_no_user_pin": {
+        "title": "Nessun PIN utente",
+        "description": "Senza PIN utente vedi lo stato della centrale, ma comandi e registro eventi non funzionano.\n\nInvia per salvare comunque, oppure chiudi la finestra e ricomincia per inserirlo."
+      },
+      "confirm_unverified_user_pin": {
+        "title": "PIN utente non verificato",
+        "description": "La centrale non ha permesso di verificare il PIN utente ({reason}). Se è sbagliato, comandi e registro eventi non funzionano.\n\nInvia per salvare comunque, oppure chiudi la finestra e riprova più tardi."
       }
     },
     "error": {
       "invalid_host": "Formato indirizzo IP non valido",
       "cannot_connect": "Impossibile connettersi al dispositivo. Controlla host, porta e impostazioni SSL",
       "invalid_pin": "Codice PIN non valido",
+      "invalid_pin_user": "La centrale ha rifiutato questo PIN per un accesso Utente. Se è il PIN supervisore, imposta Tipo di accesso su Supervisore",
+      "invalid_pin_supervisor": "La centrale ha rifiutato questo PIN per un accesso Supervisore. Usa il PIN del supervisore registrato in centrale, oppure imposta Tipo di accesso su Utente",
+      "user_pin_unused": "Serve solo con il login supervisore: svuota il campo oppure imposta Tipo di accesso su Supervisore",
       "max_sessions": "La centrale non ha connessioni libere. Chiudi le altre applicazioni collegate, attendi un minuto e riprova",
       "login_refused": "La centrale ha rifiutato l'accesso ({reason})"
     },
