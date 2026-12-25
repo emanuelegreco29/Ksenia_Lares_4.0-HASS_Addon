@@ -367,7 +367,10 @@ class WebSocketManager:
 
         # WebSocket state
         self._ws = None
-        self._ws_lock = asyncio.Lock()
+        self._ws_lock = asyncio.Lock()  # serializes send()
+        # Only one recv() at a time. Kept apart from the send lock: the listener is
+        # inside recv() most of the time and must not delay what we send
+        self._recv_lock = asyncio.Lock()
         self._loginId = None
         self._running = False
         self._connection_state = ConnectionState.DISCONNECTED
@@ -397,6 +400,7 @@ class WebSocketManager:
             {}
         )  # {msg_id: {"future": future, "message": msg, "created_at": time}}
         self._pending_reads = {}  # Track READ operations (periodic + sensor polling)
+        self._pending_version_requests = {}  # Track SYSTEM_VERSION requests
         self._pending_log_requests = {}  # Track LOGS requests
         self._pending_realtime = {}  # Track REALTIME registration requests
         self._cmd_id_counter = 1  # Command ID counter (was global in wscall)
@@ -536,6 +540,7 @@ class WebSocketManager:
             (self._pending_commands, 60, "commands"),  # COMMAND_TIMEOUT
             (self._pending_log_requests, 5, "logs"),  # LOGS_TIMEOUT
             (self._pending_realtime, 30, "realtime"),  # REALTIME_TIMEOUT
+            (self._pending_version_requests, 30, "version"),  # SYSTEM_VERSION_TIMEOUT
         ]:
             stale_ids = [
                 msg_id
@@ -568,6 +573,7 @@ class WebSocketManager:
             (self._pending_commands, "commands"),
             (self._pending_log_requests, "logs"),
             (self._pending_realtime, "realtime"),
+            (self._pending_version_requests, "version"),
         ]:
             count = len(pending_dict)
             if count > 0:
@@ -762,7 +768,8 @@ class WebSocketManager:
 
                 # Authenticate with lock to prevent recv() conflicts
                 self._logger.debug(f"[{time.time():.3f}] Starting login...")
-                async with self._ws_lock:
+                # Nothing else may be sent on this socket until the login is over
+                async with self._recv_lock, self._ws_lock:
                     self._loginId, login_error_detail = await ws_login(
                         self._ws, self._pin, self._logger, self._login_type
                     )
@@ -1111,10 +1118,10 @@ class WebSocketManager:
         Returns:
             Raw message string, or None if timeout/error occurred
 
-        Note: Acquires ws_lock to prevent concurrent recv() calls, which are not
+        Note: Acquires _recv_lock to prevent concurrent recv() calls, which are not
         allowed by websockets library.
         """
-        async with self._ws_lock:
+        async with self._recv_lock:
             try:
                 if self._ws is None:
                     return None
@@ -1338,6 +1345,8 @@ class WebSocketManager:
         elif cmd in ("READ_RES", "READ"):
             # All READ_RES messages (periodic + sensor polling) use same handler
             await self._handle_read_response(message)
+        elif cmd == "SYSTEM_VERSION_RES":
+            self._handle_system_version_response(message)
         elif cmd == "LOGS_RES":
             # LOGS_RES is a different CMD type, keep separate
             await self._handle_logs_response(message)
@@ -1523,6 +1532,20 @@ class WebSocketManager:
             self._logger.debug(
                 f"Received READ_RES for ID {message_id} but no matching pending read (likely timed out)"
             )
+
+    def _handle_system_version_response(self, message):
+        """Resolve the pending SYSTEM_VERSION request.
+
+        Args:
+            message: Full SYSTEM_VERSION_RES message dictionary
+        """
+        pending = self._pending_version_requests
+        data = pending.pop(str(message.get("ID")), None)
+        # The panel may not echo the ID: safe to match only a single request
+        if data is None and len(pending) == 1:
+            data = pending.popitem()[1]
+        if data and not data["future"].done():
+            data["future"].set_result(message)
 
     async def _handle_logs_response(self, message):
         """Handle LOGS response message and resolve pending future.
@@ -2662,9 +2685,13 @@ class WebSocketManager:
                 return {}
 
             try:
-                async with self._ws_lock:
-                    version_info = await getSystemVersion(self._ws, self._loginId, self._logger)
-                    return version_info
+                return await getSystemVersion(
+                    self._ws,
+                    self._loginId,
+                    self._logger,
+                    ws_lock=self._ws_lock,
+                    pending_requests=self._pending_version_requests,
+                )
             except Exception as e:
                 self._logger.error(f"Error fetching system version: {e}", exc_info=True)
                 return {}  # Graceful degradation

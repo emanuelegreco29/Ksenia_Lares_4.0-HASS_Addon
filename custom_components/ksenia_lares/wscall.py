@@ -720,13 +720,48 @@ async def readSensorData(
         return []
 
 
-async def getSystemVersion(websocket, login_id, _LOGGER):
+async def _system_version_from_listener(
+    websocket, json_cmd, command_id, _LOGGER, ws_lock, pending_requests
+):
+    """Send SYSTEM_VERSION and wait for the listener to deliver the answer."""
+    future = asyncio.Future()
+    pending_requests[command_id] = {
+        "future": future,
+        "message": {"CMD": "SYSTEM_VERSION", "PAYLOAD_TYPE": "REQUEST"},
+        "created_at": time.monotonic(),
+    }
+    try:
+        if ws_lock:
+            async with ws_lock:
+                await websocket.send(json_cmd)
+        else:
+            await websocket.send(json_cmd)
+        # wait() does not raise if a disconnect cancels the future
+        await asyncio.wait([future], timeout=SYSTEM_VERSION_TIMEOUT)
+    finally:
+        pending_requests.pop(command_id, None)
+
+    if not future.done() or future.cancelled():
+        _LOGGER.error("No answer to SYSTEM_VERSION request")
+        return {}
+    response = future.result()
+    if response.get("PAYLOAD", {}).get("RESULT") != "OK":
+        _LOGGER.error(f"SYSTEM_VERSION_RES error: {response}")
+        return {}
+    _LOGGER.info("System version retrieved successfully")
+    return response["PAYLOAD"]
+
+
+async def getSystemVersion(websocket, login_id, _LOGGER, ws_lock=None, pending_requests=None):
     """Get system version and hardware information from panel.
 
     Args:
         websocket: WebSocket connection object
         login_id: Authenticated session ID
         _LOGGER: Logger instance for diagnostics
+        ws_lock: Optional lock for send synchronization
+        pending_requests: Optional dict to track the request (for listener routing).
+            Without it the answer is read here, which is only safe with no listener
 
     Returns:
         System version information dictionary. Empty dict on any error (graceful degradation).
@@ -739,6 +774,10 @@ async def getSystemVersion(websocket, login_id, _LOGGER):
         json_cmd = _build_message("SYSTEM_VERSION", "REQUEST", payload, msg_id=command_id)
 
         _LOGGER.debug(f"Sending message: {_sanitize_logmessage(json_cmd)}")
+        if pending_requests is not None:
+            return await _system_version_from_listener(
+                websocket, json_cmd, command_id, _LOGGER, ws_lock, pending_requests
+            )
         await websocket.send(json_cmd)
         _LOGGER.debug("Waiting for system version response")
 
