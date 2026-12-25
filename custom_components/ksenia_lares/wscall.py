@@ -326,7 +326,9 @@ async def realtime(websocket, login_id, _LOGGER, ws_lock=None, pending_realtime=
         raise
 
 
-async def _read_types(websocket, login_id, _LOGGER, types, ws_lock, pending_reads, timeout):
+async def _read_types(
+    websocket, login_id, _LOGGER, types, ws_lock, pending_reads, timeout, on_response=None
+):
     """Send one READ MULTI_TYPES request and wait for the listener to resolve it."""
     read_id = _get_next_cmd_id()
     payload = {"ID_LOGIN": str(login_id), "ID_READ": read_id, "TYPES": types}
@@ -337,6 +339,7 @@ async def _read_types(websocket, login_id, _LOGGER, types, ws_lock, pending_read
         "future": future,
         "message": {"CMD": "READ", "PAYLOAD_TYPE": "MULTI_TYPES"},
         "created_at": time.monotonic(),
+        "on_response": on_response,
     }
 
     _LOGGER.debug(f"Sending message: {_sanitize_logmessage(json_cmd)}")
@@ -364,6 +367,7 @@ async def readData(
     ws_lock=None,
     realtime_handler=None,
     pending_reads=None,
+    on_response=None,
 ):
     """Retrieve static configuration and status data from panel.
 
@@ -377,6 +381,8 @@ async def readData(
         ws_lock: Optional asyncio.Lock for synchronizing send operations
         realtime_handler: Unused, kept for backward compatibility
         pending_reads: Dict to track pending READ operations (required, for listener routing)
+        on_response: Optional coroutine given each answer by the listener as it arrives,
+            so it is applied in order with the REALTIME messages
 
     Returns:
         Merged data payload dictionary
@@ -391,7 +397,16 @@ async def readData(
     try:
         for types in (config_types, status_types):
             merged.update(
-                await _read_types(websocket, login_id, _LOGGER, types, ws_lock, pending_reads, 30)
+                await _read_types(
+                    websocket,
+                    login_id,
+                    _LOGGER,
+                    types,
+                    ws_lock,
+                    pending_reads,
+                    30,
+                    on_response,
+                )
             )
     except Exception as e:
         _LOGGER.error(f"Read data failed: {e}")
@@ -407,6 +422,7 @@ async def readData(
                 ws_lock,
                 pending_reads,
                 OPTIONAL_READ_TIMEOUT,
+                on_response,
             )
         )
     except TimeoutError:

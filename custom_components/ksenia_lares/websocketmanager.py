@@ -967,13 +967,13 @@ class WebSocketManager:
                 ws_lock=self._ws_lock,
                 realtime_handler=self._handle_data_update,
                 pending_reads=self._pending_reads,  # Enable listener routing
+                # Applied by the listener as each answer arrives: applying the merged
+                # result afterwards would overwrite newer REALTIME updates
+                on_response=self._handle_data_update,
             )
             if updated_data:
                 # Update last message time to prevent false "stale connection" warnings
                 self._last_message_time = time.time()
-                # Dispatch zone, partition, output updates so entities can reconcile
-                # readData() already returns unwrapped payload, so pass it directly
-                await self._handle_data_update(updated_data)
                 self._logger.debug("State refresh complete")
             else:
                 self._logger.warning("State refresh returned no data - connection may be degraded")
@@ -1509,6 +1509,9 @@ class WebSocketManager:
                 f"[FUTURE-DEBUG] Resolving READ {message_id} (future={id(read_data['future'])}) at {time.time():.6f}"
             )
             try:
+                on_response = read_data.get("on_response")
+                if on_response:
+                    await on_response(self._unwrap_payload_data(message.get("PAYLOAD", {})))
                 read_data["future"].set_result(message)
             except asyncio.InvalidStateError:
                 self._logger.debug(
