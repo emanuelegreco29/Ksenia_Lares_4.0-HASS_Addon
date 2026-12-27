@@ -219,12 +219,11 @@ def _parse_is_on(sensor_type: str, data: dict) -> bool | None:
 
     Returns True (on/open/detected), False (off/closed/clear), or None (unknown).
     """
-    if sensor_type in ("siren", "thermo_output"):
-        sta = data.get("STA", "OFF")
-        return sta.upper() == "ON"
     sta = data.get("STA")
     if sta is None:
         return None
+    if sensor_type in ("siren", "thermo_output"):
+        return sta.upper() == "ON"
     # All zone types: "A" = active (on/open/detected), "R" = rest (off/closed/clear)
     return sta == "A"
 
@@ -295,7 +294,8 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
         self._device_info = device_info
         self._raw_data = dict(sensor_data)
         self._attr_device_class = _DEVICE_CLASS_MAP.get(sensor_type)
-        self._is_on = _parse_is_on(sensor_type, sensor_data)
+        # Off until the panel reports a state
+        self._is_on = bool(_parse_is_on(sensor_type, sensor_data))
         self._extra_attributes = _build_output_attributes(sensor_data)
         self._attr_name = self._extra_attributes["Description"]
 

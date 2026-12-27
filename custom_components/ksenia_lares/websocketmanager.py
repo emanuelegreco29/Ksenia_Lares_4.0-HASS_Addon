@@ -1012,7 +1012,7 @@ class WebSocketManager:
         max_retries = 3
         retry_count = 0
 
-        while retry_count < max_retries:
+        while retry_count < max_retries:  # pragma: no branch
             try:
                 self._logger.debug(
                     f"[{time.time():.3f}] Fetching static configuration data (attempt {retry_count + 1}/{max_retries})"

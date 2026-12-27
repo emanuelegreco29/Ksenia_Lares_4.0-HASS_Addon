@@ -423,5 +423,5 @@ def _add_legacy_temperature_names(cls: type) -> None:
         setattr(cls, name, member)
 
 
-if not hasattr(ClimateEntity, "native_current_temperature"):
+if not hasattr(ClimateEntity, "native_current_temperature"):  # pragma: no cover
     _add_legacy_temperature_names(KseniaClimateEntity)
