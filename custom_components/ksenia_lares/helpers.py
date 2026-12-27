@@ -117,6 +117,18 @@ def build_device_info(ip: str, port: int, use_ssl: bool, system_info: dict, base
     }
 
 
+def merge_by_id(known: dict, updates: list) -> list:
+    """Merge a partial realtime update into known and return every entry.
+
+    The panel sends only what changed, so anything aggregated over several
+    zones or partitions must be computed on what is known, not on the update.
+    """
+    for update in updates:
+        key = str(update.get("ID"))
+        known[key] = {**known.get(key, {}), **update}
+    return list(known.values())
+
+
 def partition_in_mask(prt_value: str | None, partition_id: str | int) -> bool:
     """Return True if partition_id is included in a Ksenia PRT partition-mask value.
 

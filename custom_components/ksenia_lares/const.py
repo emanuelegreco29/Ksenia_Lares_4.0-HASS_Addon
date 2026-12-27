@@ -236,4 +236,9 @@ LOGIN_PAYLOAD_TYPES = {LoginType.USER: "USER", LoginType.SUPERVISOR: "IP_SUPERV"
 # MAC address of the panel, remembered to identify it across address changes
 CONF_MAC = "mac"
 # RESULT_DETAIL values the panel returns for a refused PIN
+# Values of a zone's A (alarm) and T (tamper) fields meaning "in progress".
+# C is the current cycle; M is only the memory of a past one.
+ZONE_ALARM_ACTIVE = ("C", "Y")
+ZONE_TAMPER_ACTIVE = ("C", "T")
+
 WRONG_PIN_REASONS = ("LOGIN_KO", "WRONG_PIN")

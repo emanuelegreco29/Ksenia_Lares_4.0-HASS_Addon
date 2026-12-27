@@ -27,7 +27,7 @@ from .const import (
     WRONG_PIN_REASONS,
     PartitionArmStatus,
 )
-from .helpers import KseniaEntity, build_unique_id, get_entity_name
+from .helpers import KseniaEntity, build_unique_id, get_entity_name, merge_by_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -258,7 +258,8 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
             f"[KseniaACP] _handle_partition_status_update called with {len(partitions_list) if partitions_list else 0} partitions"
         )
         if partitions_list:
-            self._partitions_status = partitions_list
+            known = {str(p.get("ID")): p for p in self._partitions_status}
+            self._partitions_status = merge_by_id(known, partitions_list)
             _LOGGER.debug(f"[KseniaACP] Partition data: {partitions_list}")
             # CRITICAL: Compute state to detect partition alarms (AST field)
             # This must happen immediately when partition updates arrive, not deferred
@@ -716,9 +717,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key=(
-                    "wrong_pin_check"
-                    if detail in WRONG_PIN_REASONS
-                    else "arm_bypass_failed"
+                    "wrong_pin_check" if detail in WRONG_PIN_REASONS else "arm_bypass_failed"
                 ),
             )
         self._bypassed_by_us = sorted(set(self._bypassed_by_us) | set(zone_ids))

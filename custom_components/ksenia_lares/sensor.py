@@ -22,6 +22,8 @@ from .const import (
     DOMAIN,
     EVENT_ARMING_FAILED,
     OPENING_ZONE_CATS,
+    ZONE_ALARM_ACTIVE,
+    ZONE_TAMPER_ACTIVE,
     AlarmStatus,
     ConnectionStatus,
     PartitionArmStatus,
@@ -31,7 +33,13 @@ from .const import (
     SystemTamperingStatus,
     TriggeredStatus,
 )
-from .helpers import KseniaEntity, build_unique_id, get_entity_name, partition_in_mask
+from .helpers import (
+    KseniaEntity,
+    build_unique_id,
+    get_entity_name,
+    merge_by_id,
+    partition_in_mask,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -962,6 +970,8 @@ class KseniaAlarmTriggerStatusSensor(KseniaEntity, SensorEntity):
             "alarmed_zones": [],
         }
         self._raw_data = {}
+        self._zones: dict = {}
+        self._partitions: dict = {}
 
     async def async_added_to_hass(self):
         """Subscribe to partition and zone realtime updates."""
@@ -994,8 +1004,8 @@ class KseniaAlarmTriggerStatusSensor(KseniaEntity, SensorEntity):
     async def _handle_zone_update(self, data_list):
         """Handle realtime zone updates and track alarmed zones."""
         alarmed = []
-        for zone in data_list:
-            if zone.get("A") == "Y":
+        for zone in merge_by_id(self._zones, data_list):
+            if zone.get("A") in ZONE_ALARM_ACTIVE:
                 zone_id = zone.get("ID")
                 zone_name = self._zone_names.get(zone_id, f"Zone {zone_id}")
                 alarmed.append(zone_name)
@@ -1009,7 +1019,7 @@ class KseniaAlarmTriggerStatusSensor(KseniaEntity, SensorEntity):
         partition_states = {}
 
         # Update attributes with latest AST values from all partitions
-        for data in data_list:
+        for data in merge_by_id(self._partitions, data_list):
             partition_id = data.get("ID")
             ast = data.get("AST", AlarmStatus.NO_ALARM)
             partition_label = self._partition_labels.get(partition_id, partition_id)
@@ -1086,6 +1096,7 @@ class KseniaAlarmTamperStatusSensor(KseniaEntity, SensorEntity):
             "communication_lost": False,
         }
         self._raw_data = {}
+        self._zones: dict = {}
 
     async def async_added_to_hass(self):
         """Subscribe to partition, zone, and tamper realtime updates."""
@@ -1105,8 +1116,8 @@ class KseniaAlarmTamperStatusSensor(KseniaEntity, SensorEntity):
     async def _handle_zone_update(self, data_list):
         """Handle realtime zone updates and track tampered zones."""
         tampered = []
-        for zone in data_list:
-            if zone.get("T") == "T":
+        for zone in merge_by_id(self._zones, data_list):
+            if zone.get("T") in ZONE_TAMPER_ACTIVE:
                 zone_id = zone.get("ID")
                 zone_name = self._zone_names.get(zone_id, f"Zone {zone_id}")
                 tampered.append(zone_name)
@@ -1361,6 +1372,7 @@ class KseniaLastAlarmEventSensor(KseniaEntity, SensorEntity):
         self._alarm_reset_time = None
         self._last_partition_state: dict = {}
         self._raw_data = {}
+        self._partitions: dict = {}
 
     async def async_added_to_hass(self):
         """Subscribe to zone and partition realtime updates."""
@@ -1392,23 +1404,35 @@ class KseniaLastAlarmEventSensor(KseniaEntity, SensorEntity):
         """Handle realtime zone updates and capture alarmed zones when triggered."""
         alarmed = []
         for zone in data_list:
-            if zone.get("A") == "Y":
+            if zone.get("A") in ZONE_ALARM_ACTIVE:
                 zone_id = zone.get("ID")
                 zone_name = self._zone_names.get(zone_id, f"Zone {zone_id}")
                 alarmed.append(zone_name)
 
-        # Only update if there are alarmed zones AND no previous alarm recorded
-        if alarmed and not self._last_alarmed_zones:
-            # New alarm detected - capture zone data and timestamp
-            self._last_alarmed_zones = alarmed
+        if not alarmed:
+            return
+        self._forget_finished_alarm()
+        new = [name for name in alarmed if name not in self._last_alarmed_zones]
+        if new:
+            self._last_alarmed_zones = self._last_alarmed_zones + new
             if not self._alarm_triggered_time:
                 self._alarm_triggered_time = datetime.now().isoformat()
-            self._state = ", ".join(alarmed)
+            self._state = ", ".join(self._last_alarmed_zones)
             self.async_write_ha_state()
+
+    def _forget_finished_alarm(self) -> None:
+        """Start a new record if the recorded alarm has already been reset."""
+        if self._alarm_reset_time:
+            self._last_alarmed_zones = []
+            self._recorded_triggered_partitions = []
+            self._alarm_triggered_time = None
+            self._alarm_reset_time = None
+            self._state = "no_alarm"
 
     async def _handle_partition_update(self, data_list):
         """Handle partition updates to track trigger source and reset."""
-        current_partition_state, triggered_now = self._collect_partition_states(data_list)
+        partitions = merge_by_id(self._partitions, data_list)
+        current_partition_state, triggered_now = self._collect_partition_states(partitions)
         self._process_alarm_trigger(current_partition_state, triggered_now)
         self._process_alarm_reset(current_partition_state)
         self._triggered_partitions = triggered_now
@@ -1442,6 +1466,7 @@ class KseniaLastAlarmEventSensor(KseniaEntity, SensorEntity):
             for pid in current_partition_state
         )
         if became_active:
+            self._forget_finished_alarm()
             if not self._alarm_triggered_time:
                 self._alarm_triggered_time = datetime.now().isoformat()
             for label in triggered_now:
@@ -1527,6 +1552,8 @@ class KseniaLastTamperedZonesSensor(KseniaEntity, SensorEntity):
         self._zone_names = {}
         self._last_tampered_zones = []
         self._raw_data = {}
+        self._zones: dict = {}
+        self._tamper_active = False
 
     async def async_added_to_hass(self):
         """Subscribe to zone realtime updates to detect tamper state changes."""
@@ -1544,21 +1571,22 @@ class KseniaLastTamperedZonesSensor(KseniaEntity, SensorEntity):
     async def _handle_zone_update(self, data_list):
         """Handle realtime zone updates and capture tampered zones."""
         tampered = []
-        for zone in data_list:
-            if zone.get("T") == "T":
+        for zone in merge_by_id(self._zones, data_list):
+            if zone.get("T") in ZONE_TAMPER_ACTIVE:
                 zone_id = zone.get("ID")
                 zone_name = self._zone_names.get(zone_id, f"Zone {zone_id}")
                 tampered.append(zone_name)
 
-        # Only update if there are tampered zones (capture on tamper trigger)
-        if tampered and not self._last_tampered_zones:
-            # New tamper detected
-            self._last_tampered_zones = tampered
-            self._state = ", ".join(tampered)
+        # The record is kept after the tamper ends, until the next one starts
+        was_active, self._tamper_active = self._tamper_active, bool(tampered)
+        if not tampered:
+            return
+        previous = self._last_tampered_zones if was_active else []
+        zones = previous + [name for name in tampered if name not in previous]
+        if zones != self._last_tampered_zones:
+            self._last_tampered_zones = zones
+            self._state = ", ".join(zones)
             self.async_write_ha_state()
-        elif not tampered and self._last_tampered_zones:
-            # Keep the last state (don't clear until explicitly reset)
-            pass
 
     @property
     def unique_id(self):

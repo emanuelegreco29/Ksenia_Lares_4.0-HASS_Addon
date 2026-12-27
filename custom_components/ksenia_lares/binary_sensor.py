@@ -12,7 +12,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 
-from .const import BINARY_ZONE_CATS, DOMAIN
+from .const import BINARY_ZONE_CATS, DOMAIN, ZONE_ALARM_ACTIVE, ZONE_TAMPER_ACTIVE
 from .helpers import KseniaEntity, build_unique_id, get_entity_name, is_hidden_or_siren
 
 _LOGGER = logging.getLogger(__name__)
@@ -177,9 +177,9 @@ def _apply_zone_fault_flags(data: dict, attributes: dict) -> None:
     if "BYP" in data:
         attributes["Bypass"] = "Active" if data["BYP"].upper() != "NO" else "Inactive"
     if "T" in data:
-        attributes["Tamper"] = "Yes" if data["T"] == "T" else "No"
+        attributes["Tamper"] = "Yes" if data["T"] in ZONE_TAMPER_ACTIVE else "No"
     if "A" in data:
-        attributes["Alarm"] = "On" if data["A"] == "T" else "Off"
+        attributes["Alarm"] = "On" if data["A"] in ZONE_ALARM_ACTIVE else "Off"
     if "FM" in data:
         attributes["Fault Memory"] = "Yes" if data["FM"] == "T" else "No"
     if "OHM" in data:
@@ -206,7 +206,7 @@ def _build_output_attributes(data: dict) -> dict:
     """Build the extra_state_attributes dict for a hidden output."""
     attributes = {
         "ID": data.get("ID"),
-        "Description": get_entity_name(data, data.get("ID"), f"Output {data.get('ID')}"),
+        "Description": get_entity_name(data, data.get("ID", ""), f"Output {data.get('ID')}"),
         "Category": data.get("CAT"),
     }
     if "MOD" in data:

@@ -89,7 +89,7 @@ def test_build_zone_attributes_non_window_uses_voltage_alarm_sensor_label():
 
 
 def test_build_zone_attributes_bypass_and_tamper_flags():
-    attrs = _build_zone_attributes({"BYP": "MAN_M", "T": "T", "A": "T", "FM": "T"})
+    attrs = _build_zone_attributes({"BYP": "MAN_M", "T": "T", "A": "C", "FM": "T"})
 
     assert attrs["Bypass"] == "Active"
     assert attrs["Tamper"] == "Yes"
