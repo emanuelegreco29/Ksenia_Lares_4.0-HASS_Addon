@@ -9,7 +9,7 @@ Control your [Ksenia Lares 4.0](https://www.kseniasecurity.com/en/insights/contr
 
 > Unofficial integration, not affiliated with or endorsed by Ksenia Security S.p.A.
 
-![Dashboard with alarm panel, zones, lights, blinds and thermostat](docs/images/dashboard.png)
+![Dashboard with alarm panel, zones, lights, blinds and thermostat](Documentation/images/dashboard.png)
 
 ## What you get
 
@@ -36,7 +36,7 @@ Control your [Ksenia Lares 4.0](https://www.kseniasecurity.com/en/insights/contr
 
 ## Configure
 
-<img src="docs/images/setup.png" alt="Configuration form" width="350" align="right">
+<img src="Documentation/images/setup.png" alt="Configuration form" width="350" align="right">
 
 | Field | Value |
 |:--|:--|
@@ -53,7 +53,7 @@ Everything can be changed later with **Reconfigure**.
 
 <br clear="right">
 
-![The integration page](docs/images/integration.png)
+![The integration page](Documentation/images/integration.png)
 
 ## Options
 
