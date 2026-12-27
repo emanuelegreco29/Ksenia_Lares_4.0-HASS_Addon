@@ -2176,13 +2176,6 @@ class KseniaFaultMemorySensor(KseniaEntity, SensorEntity):
                 self.async_write_ha_state()
                 return
 
-            if len(data_list) == 0:
-                _LOGGER.debug("[FaultMemory] Empty list received")
-                self._state = "no_faults"
-                self._fault_list = []
-                self.async_write_ha_state()
-                return
-
             system = data_list[0]  # Usually only one system object
             _LOGGER.debug("[FaultMemory] System object keys: %s", list(system.keys()))
             self._raw_data = system
