@@ -647,7 +647,7 @@ class WebSocketManager:
         """
         if entity_type not in self.listeners:
             raise ValueError(f"Unknown entity type: {entity_type}")
-        if not asyncio.iscoroutinefunction(callback):
+        if not inspect.iscoroutinefunction(callback):
             raise TypeError(f"Listener must be async function, got {type(callback)}")
         if callback in self.listeners[entity_type]:
             self._logger.debug(
@@ -726,7 +726,11 @@ class WebSocketManager:
         handshake fails before the connection can be established; Ksenia-branded
         panels connect fine with the default security level.
         """
-        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
+        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        # The panel only speaks TLS 1.2 and has a self-signed certificate
+        ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ssl_ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        ssl_ctx.check_hostname = False
         ssl_ctx.verify_mode = ssl.CERT_NONE
         ssl_ctx.options |= 0x4  # ssl.OP_LEGACY_SERVER_CONNECT
         if self._brand == DeviceBrand.BTICINO:

@@ -232,3 +232,8 @@ class LoginType(StrEnum):
 
 
 LOGIN_PAYLOAD_TYPES = {LoginType.USER: "USER", LoginType.SUPERVISOR: "IP_SUPERV"}
+
+# MAC address of the panel, remembered to identify it across address changes
+CONF_MAC = "mac"
+# RESULT_DETAIL values the panel returns for a refused PIN
+WRONG_PIN_REASONS = ("LOGIN_KO", "WRONG_PIN")

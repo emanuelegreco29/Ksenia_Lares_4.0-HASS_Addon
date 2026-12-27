@@ -42,6 +42,17 @@
       "confirm_unverified_user_pin": {
         "title": "User PIN not verified",
         "description": "The panel did not let the user PIN be checked ({reason}). If it is wrong, commands and the event log will not work.\n\nSubmit to save anyway, or close this window and try again later."
+      },
+      "reauth_confirm": {
+        "title": "PIN refused",
+        "description": "The panel at {host} refused the stored PIN. Enter the current one.",
+        "data": {
+          "pin": "Pin",
+          "user_pin": "User PIN (supervisor login only)"
+        },
+        "data_description": {
+          "user_pin": "A supervisor login also needs a user PIN, used for commands and for the event log."
+        }
       }
     },
     "error": {
@@ -56,7 +67,8 @@
     },
     "abort": {
       "already_configured": "Device is already configured",
-      "reconfigure_successful": "Ksenia Lares configuration updated successfully"
+      "reconfigure_successful": "Ksenia Lares configuration updated successfully",
+      "reauth_successful": "PIN updated"
     }
   },
   "options": {

@@ -42,6 +42,17 @@
       "confirm_unverified_user_pin": {
         "title": "PIN utente non verificato",
         "description": "La centrale non ha permesso di verificare il PIN utente ({reason}). Se è sbagliato, comandi e registro eventi non funzionano.\n\nInvia per salvare comunque, oppure chiudi la finestra e riprova più tardi."
+      },
+      "reauth_confirm": {
+        "title": "PIN rifiutato",
+        "description": "La centrale all'indirizzo {host} ha rifiutato il PIN salvato. Inserisci quello attuale.",
+        "data": {
+          "pin": "PIN",
+          "user_pin": "PIN utente (solo login supervisore)"
+        },
+        "data_description": {
+          "user_pin": "Con il login supervisore serve anche un PIN utente, usato per i comandi e per il registro eventi."
+        }
       }
     },
     "error": {
@@ -56,7 +67,8 @@
     },
     "abort": {
       "already_configured": "Il dispositivo è già configurato",
-      "reconfigure_successful": "Configurazione Ksenia Lares aggiornata correttamente"
+      "reconfigure_successful": "Configurazione Ksenia Lares aggiornata correttamente",
+      "reauth_successful": "PIN aggiornato"
     }
   },
   "options": {

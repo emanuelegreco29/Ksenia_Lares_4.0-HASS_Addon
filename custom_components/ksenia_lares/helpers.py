@@ -93,7 +93,7 @@ def get_entity_name(data: dict, entity_id: str | int, fallback: str | None = Non
     return data.get("DES") or data.get("LBL") or data.get("NM") or fallback or str(entity_id)
 
 
-def build_device_info(ip: str, port: int, use_ssl: bool, system_info: dict) -> dict:
+def build_device_info(ip: str, port: int, use_ssl: bool, system_info: dict, base_id: str) -> dict:
     """Build the device information dictionary for Home Assistant entity grouping.
 
     Args:
@@ -101,13 +101,14 @@ def build_device_info(ip: str, port: int, use_ssl: bool, system_info: dict) -> d
         port: Panel port.
         use_ssl: Whether the connection uses HTTPS.
         system_info: System information dict returned by ``getSystemVersion()``.
+        base_id: MAC address (preferred) or IP fallback.
 
     Returns:
         Dict suitable for passing as ``_device_info`` on ``KseniaEntity`` subclasses.
     """
     protocol = "https" if use_ssl else "http"
     return {
-        "identifiers": {(DOMAIN, ip)},
+        "identifiers": {(DOMAIN, base_id)},
         "name": "Ksenia Lares",
         "manufacturer": system_info.get("BRAND", "Ksenia"),
         "model": system_info.get("MODEL", "Lares 4.0"),

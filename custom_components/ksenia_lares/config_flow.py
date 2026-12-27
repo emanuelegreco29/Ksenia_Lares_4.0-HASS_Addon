@@ -26,6 +26,7 @@ from .const import (
     CONF_BRAND,
     CONF_HOST,
     CONF_LOGIN_TYPE,
+    CONF_MAC,
     CONF_PIN,
     CONF_PLATFORMS,
     CONF_PORT,
@@ -38,6 +39,7 @@ from .const import (
     DEFAULT_SSL,
     DOMAIN,
     MIN_SCAN_INTERVAL,
+    WRONG_PIN_REASONS,
     DeviceBrand,
     LoginType,
 )
@@ -64,8 +66,6 @@ def _schema(fields: dict) -> Any:
     return vol.Schema(fields)
 
 
-_WRONG_PIN_REASONS = ("LOGIN_KO", "WRONG_PIN")
-
 # Validation schema
 _CONFIG_SCHEMA = vol.Schema(
     {
@@ -81,6 +81,24 @@ _CONFIG_SCHEMA = vol.Schema(
         vol.Required(CONF_PLATFORMS, default=DEFAULT_PLATFORMS): cv.multi_select(DEFAULT_PLATFORMS),
     }
 )
+
+
+# Keys written by the first releases of the integration
+_LEGACY_KEYS = {
+    "Host": CONF_HOST,
+    "Pin": CONF_PIN,
+    "Port": CONF_PORT,
+    "SSL": CONF_SSL,
+    "Platforms": CONF_PLATFORMS,
+}
+
+
+def _current_settings(entry) -> dict:
+    """Settings of an entry as the running integration reads them."""
+    data = {_LEGACY_KEYS.get(key, key): value for key, value in entry.data.items()}
+    if CONF_SSL in entry.options:
+        data[CONF_SSL] = entry.options[CONF_SSL]
+    return data
 
 
 class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -122,7 +140,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if not user_pin:
                     self._warning = "confirm_no_user_pin"
                 elif reason := await ws_manager.check_user_pin(user_pin):
-                    if reason in _WRONG_PIN_REASONS:
+                    if reason in WRONG_PIN_REASONS:
                         return {CONF_USER_PIN: "invalid_pin"}
                     self._refusal_reason = reason
                     self._warning = "confirm_unverified_user_pin"
@@ -132,7 +150,7 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._refusal_reason = e.reason or ""
             if e.reason == "MAX_NUMBER_OF_LOGIN":
                 return {"base": "max_sessions"}
-            if e.reason is None or e.reason in _WRONG_PIN_REASONS:
+            if e.reason is None or e.reason in WRONG_PIN_REASONS:
                 # Name the login type: the panel refuses a PIN sent with the wrong one
                 login_type = LoginType(user_input.get(CONF_LOGIN_TYPE, LoginType.USER))
                 return {CONF_PIN: f"invalid_pin_{login_type.value}"}
@@ -159,9 +177,30 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Create the entry, or update and reload the one being reconfigured."""
         if entry is None:
             return self.async_create_entry(title=f"Ksenia @ {data[CONF_HOST]}", data=data)
+        if mac := entry.data.get(CONF_MAC):
+            data = {CONF_MAC: mac, **data}
         self.hass.config_entries.async_update_entry(entry, data=data)
         await self.hass.config_entries.async_reload(entry.entry_id)
-        return self.async_abort(reason="reconfigure_successful")
+        reauth = self.context.get("source") == "reauth"
+        return self.async_abort(reason="reauth_successful" if reauth else "reconfigure_successful")
+
+    async def _test_and_save(self, data: dict, entry: config_entries.ConfigEntry):
+        """Test new settings of a configured panel and save them if they work.
+
+        Returns (result, errors): a flow result, or the errors to show in the form.
+        """
+        # The panel refuses a second supervisor session: release ours first
+        await self.hass.config_entries.async_unload(entry.entry_id)
+        errors = await self._test_connection(data)
+        if not errors and not self._warning:
+            return await self._save(data, entry), {}
+        # Keep the integration running while the form is open
+        if not entry.disabled_by:
+            await self.hass.config_entries.async_setup(entry.entry_id)
+        if not errors and self._warning:
+            self._pending_data, self._pending_entry = data, entry
+            return await self._confirm(self._warning, None), {}
+        return None, errors
 
     async def _confirm(self, step_id: str, user_input):
         """Show a warning and save the pending settings once it is accepted."""
@@ -250,6 +289,48 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             last_step=False,
         )
 
+    async def async_step_reauth(self, entry_data):  # noqa: ARG002
+        """The panel refused the stored PIN."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        """Ask for the new PIN, keeping every other setting."""
+        entry = self.hass.config_entries.async_get_entry(self.context.get("entry_id", ""))
+        if entry is None:
+            return self.async_abort(reason="entry_not_found")
+        current = _current_settings(entry)
+        errors = {}
+
+        if user_input is not None:
+            data = {**current, **user_input}
+            errors = self._input_errors(data)
+            if not errors:
+                running = f"reauth_running_{entry.entry_id}"
+                self.hass.data.setdefault(DOMAIN, {})[running] = True
+                try:
+                    result, errors = await self._test_and_save(data, entry)
+                finally:
+                    self.hass.data[DOMAIN].pop(running, None)
+                if result:
+                    return result
+
+        fields: dict = {vol.Required(CONF_PIN): str}
+        if current.get(CONF_LOGIN_TYPE) == LoginType.SUPERVISOR:
+            fields[
+                vol.Optional(
+                    CONF_USER_PIN, description={"suggested_value": current.get(CONF_USER_PIN)}
+                )
+            ] = str
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=_schema(fields),
+            errors=errors,
+            description_placeholders={
+                "host": str(current.get(CONF_HOST)),
+                "reason": self._refusal_reason,
+            },
+        )
+
     async def async_step_reconfigure(self, user_input=None):
         """Handle reconfiguration of existing entry."""
         config_entry = self.hass.config_entries.async_get_entry(self.context.get("entry_id", ""))
@@ -260,17 +341,9 @@ class KseniaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors = self._input_errors(user_input)
             if not errors:
-                # The panel refuses a second supervisor session: release ours first
-                await self.hass.config_entries.async_unload(config_entry.entry_id)
-                errors = await self._test_connection(user_input)
-                if not errors and not self._warning:
-                    return await self._save(user_input, config_entry)
-                # Keep the integration running while the form is open
-                if not config_entry.disabled_by:
-                    await self.hass.config_entries.async_setup(config_entry.entry_id)
-                if not errors and self._warning:
-                    self._pending_data, self._pending_entry = user_input, config_entry
-                    return await self._confirm(self._warning, None)
+                result, errors = await self._test_and_save(user_input, config_entry)
+                if result:
+                    return result
 
         # After an error keep what was submitted, otherwise show the stored settings
         values = user_input if user_input is not None else config_entry.data

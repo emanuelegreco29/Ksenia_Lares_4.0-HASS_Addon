@@ -42,6 +42,17 @@
       "confirm_unverified_user_pin": {
         "title": "Användar-PIN inte verifierad",
         "description": "Centralen tillät inte att användar-PIN kontrollerades ({reason}). Om den är fel fungerar inte kommandon och händelseloggen.\n\nSkicka för att spara ändå, eller stäng fönstret och försök senare."
+      },
+      "reauth_confirm": {
+        "title": "PIN-koden avvisades",
+        "description": "Centralen på {host} avvisade den sparade PIN-koden. Ange den aktuella.",
+        "data": {
+          "pin": "PIN",
+          "user_pin": "Användar-PIN (endast supervisorinloggning)"
+        },
+        "data_description": {
+          "user_pin": "Vid inloggning som supervisor krävs även en användar-PIN för kommandon och händelseloggen."
+        }
       }
     },
     "error": {
@@ -56,7 +67,8 @@
     },
     "abort": {
       "already_configured": "Enheten är redan konfigurerad",
-      "reconfigure_successful": "Ksenia Lares-konfigurationen uppdaterades"
+      "reconfigure_successful": "Ksenia Lares-konfigurationen uppdaterades",
+      "reauth_successful": "PIN-koden uppdaterad"
     }
   },
   "options": {
