@@ -36,8 +36,6 @@ Control your [Ksenia Lares 4.0](https://www.kseniasecurity.com/en/insights/contr
 
 ## Configure
 
-<img src="Documentation/images/setup.png" alt="Configuration form" width="350" align="right">
-
 | Field | Value |
 |:--|:--|
 | Host | Local IP address of the panel |
@@ -51,7 +49,9 @@ The supervisor PIN is the last 6 characters of the MAC address registered on the
 
 Everything can be changed later with **Reconfigure**.
 
-<br clear="right">
+<p align="center">
+  <img src="Documentation/images/setup.png" alt="Configuration form" width="420">
+</p>
 
 ![The integration page](Documentation/images/integration.png)
 
