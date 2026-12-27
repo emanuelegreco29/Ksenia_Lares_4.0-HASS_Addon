@@ -24,6 +24,7 @@ from .const import (
     CONF_ARM_NIGHT_SCENARIO_ID,
     DOMAIN,
     OPENING_ZONE_CATS,
+    WRONG_PIN_REASONS,
     PartitionArmStatus,
 )
 from .helpers import KseniaEntity, build_unique_id, get_entity_name
@@ -497,7 +498,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
             else:
                 _LOGGER.error("Failed to disarm partitions")
                 detail = self.ws_manager.get_last_command_error_detail()
-                if detail == "WRONG_PIN":
+                if detail in WRONG_PIN_REASONS:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="wrong_pin",
@@ -552,7 +553,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
             else:
                 _LOGGER.error("Failed to arm partitions in away mode")
                 detail = self.ws_manager.get_last_command_error_detail()
-                if detail == "WRONG_PIN":
+                if detail in WRONG_PIN_REASONS:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="wrong_pin",
@@ -611,7 +612,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
             else:
                 _LOGGER.error("Failed to arm partitions in home mode")
                 detail = self.ws_manager.get_last_command_error_detail()
-                if detail in ("LOGIN_KO", "WRONG_PIN"):
+                if detail in WRONG_PIN_REASONS:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="wrong_pin_check",
@@ -669,7 +670,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
             else:
                 _LOGGER.error("Failed to arm partitions in night mode")
                 detail = self.ws_manager.get_last_command_error_detail()
-                if detail in ("LOGIN_KO", "WRONG_PIN"):
+                if detail in WRONG_PIN_REASONS:
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="wrong_pin_check",
@@ -716,7 +717,7 @@ class KseniaAlarmControlPanel(KseniaEntity, AlarmControlPanelEntity, RestoreEnti
                 translation_domain=DOMAIN,
                 translation_key=(
                     "wrong_pin_check"
-                    if detail in ("LOGIN_KO", "WRONG_PIN")
+                    if detail in WRONG_PIN_REASONS
                     else "arm_bypass_failed"
                 ),
             )

@@ -166,8 +166,8 @@ def _apply_zone_header_flags(data: dict, attributes: dict) -> None:
         attributes["Partition"] = data["PRT"]
     if "CMD" in data:
         attributes["Command"] = "Fixed" if data["CMD"] == "F" else data["CMD"]
-    if "BYP EN" in data:
-        attributes["Bypass Enabled"] = "Yes" if data["BYP EN"] == "T" else "No"
+    if "BYP_EN" in data:
+        attributes["Bypass Enabled"] = "Yes" if data["BYP_EN"] == "T" else "No"
     if "AN" in data:
         attributes["Signal Type"] = "Analog" if data["AN"] == "T" else "Digital"
 
@@ -199,6 +199,18 @@ def _build_zone_attributes(data: dict) -> dict:
     if data.get("CAT", "").upper() == "WINDOW" and "VAS" in data:
         attributes.pop("Voltage Alarm Sensor", None)
         attributes["Vasistas"] = "Yes" if data["VAS"] == "T" else "No"
+    return attributes
+
+
+def _build_output_attributes(data: dict) -> dict:
+    """Build the extra_state_attributes dict for a hidden output."""
+    attributes = {
+        "ID": data.get("ID"),
+        "Description": get_entity_name(data, data.get("ID"), f"Output {data.get('ID')}"),
+        "Category": data.get("CAT"),
+    }
+    if "MOD" in data:
+        attributes["Mode"] = data["MOD"]
     return attributes
 
 
@@ -260,8 +272,9 @@ class KseniaZoneBinarySensorEntity(KseniaEntity, BinarySensorEntity):
             new_state = _parse_is_on(self._sensor_type, data)
             if new_state is not None:
                 self._is_on = new_state
-            self._extra_attributes = _build_zone_attributes(data)
+            # Updates carry only the state: keep what the configuration said
             self._raw_data.update(data)
+            self._extra_attributes = _build_zone_attributes(self._raw_data)
             self.async_write_ha_state()
             break
 
@@ -283,17 +296,8 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
         self._raw_data = dict(sensor_data)
         self._attr_device_class = _DEVICE_CLASS_MAP.get(sensor_type)
         self._is_on = _parse_is_on(sensor_type, sensor_data)
-        label = get_entity_name(
-            sensor_data, sensor_data.get("ID"), f"Output {sensor_data.get('ID')}"
-        )
-        self._extra_attributes = {
-            "ID": sensor_data.get("ID"),
-            "Description": label,
-            "Category": sensor_data.get("CAT"),
-        }
-        if "MOD" in sensor_data:
-            self._extra_attributes["Mode"] = sensor_data["MOD"]
-        self._attr_name = label
+        self._extra_attributes = _build_output_attributes(sensor_data)
+        self._attr_name = self._extra_attributes["Description"]
 
     @property
     def unique_id(self):
@@ -323,14 +327,8 @@ class KseniaSirenBinarySensorEntity(KseniaEntity, BinarySensorEntity):
             new_state = _parse_is_on(self._sensor_type, data)
             if new_state is not None:
                 self._is_on = new_state
-            self._extra_attributes = {
-                "ID": data.get("ID"),
-                "Description": (data.get("DES") or data.get("LBL") or data.get("NM")),
-                "Category": data.get("CAT"),
-            }
-            if "MOD" in data:
-                self._extra_attributes["Mode"] = data["MOD"]
             self._raw_data.update(data)
+            self._extra_attributes = _build_output_attributes(self._raw_data)
             self.async_write_ha_state()
             break
 

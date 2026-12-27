@@ -219,15 +219,15 @@ class KseniaLightEntity(KseniaEntity, LightEntity):
 
         # If another flash is running, cancel it first.
         await self._cancel_flash()
-        self._flash_task = asyncio.create_task(self._async_flash(duration, flash))
+        task = self._flash_task = asyncio.create_task(self._async_flash(duration, flash))
         try:
-            await self._flash_task
+            await task
         except asyncio.CancelledError:
             # Cancellation is expected when another command supersedes
             # the flash.
             _LOGGER.debug("Flash cancelled for light %s", self._id)
         finally:
-            if self._flash_task is asyncio.current_task():
+            if self._flash_task is task:
                 self._flash_task = None
 
     async def _async_flash(self, duration, flash="short"):
