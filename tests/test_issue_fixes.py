@@ -174,7 +174,7 @@ def test_flood_and_cord_zones_are_binary_sensors():
     flood = KseniaZoneBinarySensorEntity(mgr, {"ID": "44", "STA": "A"}, "flood", base_id="m")
     cord = KseniaZoneBinarySensorEntity(mgr, {"ID": "22", "STA": "R"}, "per", base_id="m")
     assert flood.device_class == BinarySensorDeviceClass.MOISTURE and flood.is_on
-    assert cord.device_class == BinarySensorDeviceClass.MOVING and not cord.is_on
+    assert cord.device_class == BinarySensorDeviceClass.OPENING and not cord.is_on
 
 
 # --- #100: failed arming without an exit delay ----------------------------------
@@ -428,3 +428,22 @@ def test_config_flow_offers_the_user_pin():
     from custom_components.ksenia_lares.config_flow import _CONFIG_SCHEMA
 
     assert "user_pin" in [str(key) for key in _CONFIG_SCHEMA.schema]
+
+
+# --- Perimeter zones (#126) ---
+
+
+def test_perimeter_zone_is_an_opening():
+    """CAT=PER is a generic perimeter contact (wired windows), not a movement."""
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+
+    from custom_components.ksenia_lares.binary_sensor import KseniaZoneBinarySensorEntity
+    from custom_components.ksenia_lares.const import OPENING_ZONE_CATS
+
+    entity = KseniaZoneBinarySensorEntity(
+        MagicMock(), {"ID": "22", "CAT": "PER", "STA": "A"}, "per"
+    )
+
+    assert entity.device_class == BinarySensorDeviceClass.OPENING
+    assert entity.is_on is True
+    assert "PER" in OPENING_ZONE_CATS

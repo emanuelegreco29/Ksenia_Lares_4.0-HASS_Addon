@@ -30,7 +30,7 @@ _DEVICE_CLASS_MAP = {
     "siren": BinarySensorDeviceClass.SOUND,
     "thermo_output": BinarySensorDeviceClass.HEAT,
     "flood": BinarySensorDeviceClass.MOISTURE,
-    "per": BinarySensorDeviceClass.MOVING,
+    "per": BinarySensorDeviceClass.OPENING,
 }
 
 

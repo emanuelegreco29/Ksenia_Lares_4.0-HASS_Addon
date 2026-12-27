@@ -47,7 +47,7 @@ BINARY_ZONE_CATS = {
     "CMD",
     "GEN",
     "FLOOD",
-    "PER",  # roller shutter pull-cord contact
+    "PER",  # generic perimeter contact (windows, shutter cords, ...)
 }
 
 # Event fired on the HA bus when an arming attempt fails
@@ -55,7 +55,7 @@ EVENT_ARMING_FAILED = f"{DOMAIN}_arming_failed"
 
 # Zone categories treated as physical openings for arming-failure detection
 # (subset of BINARY_ZONE_CATS — excludes motion/smoke/command/generic zones)
-OPENING_ZONE_CATS = {"DOOR", "WINDOW", "PMC"}
+OPENING_ZONE_CATS = {"DOOR", "WINDOW", "PMC", "PER"}
 
 # Entity types
 ENTITY_TYPES = {

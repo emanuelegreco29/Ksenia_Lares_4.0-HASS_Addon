@@ -2467,7 +2467,7 @@ def test_opening_zone_cats_is_focused_subset():
     """OPENING_ZONE_CATS covers only physical-opening zone types relevant to arming checks."""
     from custom_components.ksenia_lares.const import BINARY_ZONE_CATS, OPENING_ZONE_CATS
 
-    assert OPENING_ZONE_CATS == {"DOOR", "WINDOW", "PMC"}
+    assert OPENING_ZONE_CATS == {"DOOR", "WINDOW", "PMC", "PER"}
     assert OPENING_ZONE_CATS.issubset(BINARY_ZONE_CATS)
 
 
