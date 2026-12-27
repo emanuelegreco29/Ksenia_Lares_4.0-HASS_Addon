@@ -705,6 +705,7 @@ class WebSocketManager:
                 return False
 
             await asyncio.sleep(0.5)
+        return True
 
     async def connect(self):
         """Establish unencrypted WebSocket connection to panel.
@@ -2369,13 +2370,8 @@ class WebSocketManager:
                 if entity.get("CAT") == "ROLL"
             ]
 
-            # Merge config with current status, then normalize cover-specific fields
+            # Merge config with current status
             merged_covers = self._merge_state_data(cover_config_entities, status_entities)
-
-            # Additional cover-specific normalization for POS field
-            for cover_entity in merged_covers:
-                if "POS" in cover_entity:
-                    cover_entity["POS"] = self._safe_int(cover_entity.get("POS"), 255)
 
             return merged_covers
         except Exception as e:
@@ -2439,7 +2435,7 @@ class WebSocketManager:
                 # Normalize status field values
                 status_entity["STA"] = status_entity.get("STA", "off").lower()
                 if "POS" in status_entity:
-                    status_entity["POS"] = int(status_entity.get("POS", 255))
+                    status_entity["POS"] = self._safe_int(status_entity["POS"], 255)
                 merged_entities.append({**config_entity, **status_entity})
 
         return merged_entities
