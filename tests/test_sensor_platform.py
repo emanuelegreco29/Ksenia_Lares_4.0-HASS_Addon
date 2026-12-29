@@ -56,6 +56,7 @@ def _full_ws_manager(**overrides):
     ws_manager.getDom = AsyncMock(return_value=[])
     ws_manager.getSensor = AsyncMock(return_value=[])
     ws_manager.getSystem = AsyncMock(return_value=[])
+    ws_manager.getScenarios = AsyncMock(return_value=[])
     for key, value in overrides.items():
         setattr(ws_manager, key, value)
     return ws_manager

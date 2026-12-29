@@ -162,6 +162,9 @@
           "disarmed": "Disarmed"
         }
       },
+      "active_scenario": {
+        "name": "Active Scenario"
+      },
       "event_log": {
         "name": "Event Log"
       },
