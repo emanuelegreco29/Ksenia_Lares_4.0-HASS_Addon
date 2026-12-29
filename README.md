@@ -15,7 +15,7 @@ Control your [Ksenia Lares 4.0](https://www.kseniasecurity.com/en/insights/contr
 
 | Panel | Home Assistant |
 |:--|:--|
-| Partitions and scenarios | Alarm control panel (away, home, night, custom bypass), buttons |
+| Partitions and scenarios | Alarm control panel (away, home, night, custom bypass), buttons, active scenario sensor |
 | Zones: doors, windows, motion, smoke, flood, sirens | Binary sensors, with a bypass switch per zone |
 | Lights and outputs | Lights and switches |
 | Roller blinds, shutters, garage doors | Covers |
@@ -62,6 +62,8 @@ Everything can be changed later with **Reconfigure**.
 - **Polling interval**: a periodic refresh on top of the real-time updates, `0` to disable it.
 
 ## Automations
+
+The *active scenario* sensor names the scenario that armed the system, to tell apart two scenarios that both arm it fully. It is read from the panel's event log (supervisor logins need the user PIN) and is unknown while disarmed, or when the system was armed without a scenario.
 
 When the panel refuses to arm, the integration fires `ksenia_lares_arming_failed` with the open zones, and the partition's *arming failed* sensor records them.
 

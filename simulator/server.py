@@ -917,7 +917,14 @@ async def execute_scenario(sid: str):
     logger.debug(f"[SIMULATOR] execute_scenario({sid}): Acquiring state.lock...")
     async with state.lock:
         logger.debug(f"[SIMULATOR] execute_scenario({sid}): Lock acquired, updating state")
-        # Log the event
+        # Log the scenario by name, then its effect, as the panel does
+        label = {
+            "1": SCENARIO_LABEL_DISARM,
+            "2": SCENARIO_LABEL_ARM_AWAY,
+            "3": SCENARIO_LABEL_ARM_HOME,
+            "4": SCENARIO_LABEL_ARM_MOTION,
+        }[sid]
+        state.logs.append(create_log_entry("SCENARIO", label, LOG_INFO_TESTUSER, "Home Assistant"))
         state.logs.append(create_log_entry(log_type, log_event, LOG_INFO_PERIMETER_DETECTORS, LOG_INFO_TESTUSER))
         logger.debug(f"[SIMULATOR] execute_scenario({sid}): Added log entry - type={log_type}, event={log_event}")
 

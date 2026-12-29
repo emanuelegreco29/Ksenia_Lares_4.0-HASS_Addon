@@ -1,5 +1,6 @@
 """Sensors for Ksenia Lares integration."""
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Any
@@ -64,6 +65,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
         initial_counts = await _add_all_device_sensors(ws_manager, device_info, base_id, entities)
         _add_status_sensors(ws_manager, device_info, base_id, entities)
+        await _add_active_scenario_sensor(ws_manager, device_info, base_id, entities)
         _add_diagnostic_sensors(ws_manager, device_info, base_id, entities)
         async_add_entities(entities, update_before_add=True)
 
@@ -200,6 +202,13 @@ def _add_status_sensors(ws_manager, device_info, base_id, entities):
             KseniaLastTamperedZonesSensor(ws_manager, device_info, base_id),
         ]
     )
+
+
+async def _add_active_scenario_sensor(ws_manager, device_info, base_id, entities):
+    """Add the active scenario sensor on panels that have arming scenarios."""
+    scenarios = await ws_manager.getScenarios()
+    if any(s.get("CAT", "").upper() in _ARMING_SCENARIO_CATS for s in scenarios):
+        entities.append(KseniaActiveScenarioSensor(ws_manager, device_info, base_id))
 
 
 def _add_diagnostic_sensors(ws_manager, device_info, base_id, entities):
@@ -1243,6 +1252,151 @@ class KseniaAlarmTamperStatusSensor(KseniaEntity, SensorEntity):
         elif self._state == SystemTamperingStatus.TAMPERING_MEMORY:
             return "mdi:shield-alert-outline"
         return "mdi:shield-check"
+
+
+# Scenario categories that arm the system, and the one that disarms it
+_ARMING_SCENARIO_CATS = {"ARM", "PARTIAL"}
+_DISARM_SCENARIO_CAT = "DISARM"
+# A single arming writes several events per partition: look well past them
+_SCENARIO_LOG_ITEMS = 45
+
+
+class KseniaActiveScenarioSensor(KseniaEntity, SensorEntity):
+    """Name of the scenario that armed the system.
+
+    The panel status only says "fully" or "partially" armed, so scenarios of the
+    same kind can't be told apart from it. The event log does record each
+    executed scenario by name, with who ran it and from where.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "active_scenario"
+    _attr_icon = "mdi:shield-check"
+
+    def __init__(self, ws_manager, device_info=None, base_id=None):
+        """Initialise the sensor from the current system status."""
+        self.ws_manager = ws_manager
+        self._device_info = device_info
+        self._base_id = base_id or ws_manager.ip
+        self._armed = False
+        for system in ws_manager.get_cached_data("STATUS_SYSTEM"):
+            self._armed = self._is_armed(system) or self._armed
+        self._scenario: dict = {}
+        self._partition_arm: dict = {}
+        self._last_log_id = 0
+        self._fetch_task: asyncio.Task | None = None
+        self._fetch_again = False
+
+    @property
+    def unique_id(self) -> str:
+        """Return a unique ID for the sensor."""
+        return build_unique_id(self._base_id, "active_scenario")
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the scenario name, only while the system is armed."""
+        return self._scenario.get("name") if self._armed else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Return who ran the scenario, from where and when."""
+        if self.native_value is None:
+            return {}
+        return {key: value for key, value in self._scenario.items() if key != "name"}
+
+    async def async_added_to_hass(self):
+        """Follow the system status and the event log."""
+        await super().async_added_to_hass()
+        self.ws_manager.register_listener("systems", self._handle_system_update)
+        self.ws_manager.register_listener("partitions", self._handle_partition_update)
+        self.ws_manager.register_listener("event_logs", self._handle_logs_update)
+        self._fetch_logs()
+
+    async def async_will_remove_from_hass(self):
+        """Stop a log request still in flight."""
+        if self._fetch_task:
+            self._fetch_task.cancel()
+
+    @staticmethod
+    def _is_armed(system: dict) -> bool:
+        arm = system.get("ARM")
+        return isinstance(arm, dict) and arm.get("S", "D") != "D"
+
+    async def _handle_system_update(self, data_list):
+        """Forget the scenario on disarm and look for a new one on arm changes."""
+        for data in data_list:
+            if not isinstance(data.get("ARM"), dict):
+                continue
+            armed = self._is_armed(data)
+            if self._armed and not armed:
+                self._scenario = {}
+            self._armed = armed
+            self._fetch_logs()
+            self.async_write_ha_state()
+
+    async def _handle_partition_update(self, data_list):
+        """Another scenario may change partitions while the system stays armed."""
+        changed = False
+        for data in data_list:
+            arm = data.get("ARM")
+            if arm is not None and self._partition_arm.get(data.get("ID")) != arm:
+                self._partition_arm[data.get("ID")] = arm
+                changed = True
+        if changed:
+            self._fetch_logs()
+
+    def _fetch_logs(self) -> None:
+        # Run apart: the reply is delivered by the listener that is calling us
+        if self._fetch_task and not self._fetch_task.done():
+            self._fetch_again = True
+            return
+        self._fetch_task = asyncio.create_task(self._read_logs())
+
+    async def _read_logs(self) -> None:
+        while True:
+            self._fetch_again = False
+            logs = await self.ws_manager.getLastLogs(count=_SCENARIO_LOG_ITEMS)
+            await self._handle_logs_update(logs)
+            if not self._fetch_again:
+                return
+
+    async def _handle_logs_update(self, logs):
+        """Take the newest scenario execution not seen before."""
+        scenarios = {
+            str(scenario.get("DES")): scenario
+            for scenario in self.ws_manager.get_cached_data("SCENARIOS")
+            if scenario.get("CAT", "").upper() in _ARMING_SCENARIO_CATS | {_DISARM_SCENARIO_CAT}
+        }
+        entries = []
+        for entry in logs or []:
+            try:
+                entries.append((int(entry.get("ID", 0)), entry))
+            except TypeError, ValueError:
+                continue
+        entries.sort(key=lambda item: item[0], reverse=True)
+
+        for log_id, entry in entries:
+            if log_id <= self._last_log_id:
+                break
+            scenario = scenarios.get(str(entry.get("EV")))
+            if scenario is None:
+                continue
+            category = scenario.get("CAT", "").upper()
+            if category == _DISARM_SCENARIO_CAT:
+                self._scenario = {}
+            else:
+                self._scenario = {
+                    "name": entry["EV"],
+                    "scenario_id": scenario.get("ID"),
+                    "category": category,
+                    "executed_by": entry.get("I1"),
+                    "source": entry.get("I2"),
+                    "executed_at": f"{entry.get('DATA', '')} {entry.get('TIME', '')}".strip(),
+                }
+            self.async_write_ha_state()
+            break
+        if entries:
+            self._last_log_id = max(self._last_log_id, entries[0][0])
 
 
 class KseniaEventLogSensor(KseniaEntity, SensorEntity):
